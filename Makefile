@@ -5,6 +5,7 @@ check:
 	repo-docs check
 	bash -n bin/agent-fork
 	uv tool run --no-env-file --from shellcheck-py==0.11.0.1 shellcheck -S warning -s bash bin/agent-fork
+	python3 tests/hc-contract.py --check
 	python3 tests/test-agent-fork.py
 
 	python3 tests/test-session-recovery.py

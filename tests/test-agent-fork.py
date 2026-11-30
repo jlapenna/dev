@@ -173,13 +173,31 @@ elif args[:1] == ['connect']:
     with open(os.environ['CALL_LOG'], 'a') as f:
         f.write('REQ ' + json.dumps(req) + '\\n')
     p = req['params']
+    # Hold the fake to hc's published API (tests/fixtures/hc-api.json).
+    api = json.loads(Path(os.environ['HC_API_FIXTURE']).read_text())
+    run = api['methods'][req['method']]
+    unknown = set(p) - set(run['params'])
+    if unknown:
+        sys.exit('terminal.run has no params ' + repr(sorted(unknown)))
     taken = json.loads(Path(os.environ['HC_LS_FIXTURE']).read_text())
     if p['name'] in {t['name'] for t in taken['terminals']}:
         sys.exit(1)
-    # The real terminal.run reply reports no first-message delivery.
-    print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result':
-                      {'address': 't99', 'argv': p['argv'], 'state': 'live'}}))
-elif args[:1] in [['send'], ['wait'], ['keys'], ['read'], ['rm']]:
+    # first_message is reported only when argv[0] names a template; agent-fork
+    # starts the agent's own command, so real hc never reports it here.
+    result = {'address': 't99', 'argv': p['argv'], 'state': 'live'}
+    assert set(result) <= set(api['schemas']['RunResult']), result
+    print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': result}))
+elif args[:1] == ['send']:
+    # HC_SEND_UNAVAILABLE refusals first, as real hc does while the agent starts.
+    state = Path(os.environ['CALL_LOG'] + '.sends')
+    n = int(state.read_text()) if state.exists() else 0
+    state.write_text(str(n + 1))
+    if n < int(os.environ.get('HC_SEND_UNAVAILABLE', '0')):
+        print(json.dumps({'error': {'kind': 'unavailable', 'message':
+                                    args[1] + ' is still starting: its output has not settled'}},
+                         separators=(',', ':')))
+        sys.exit(1)
+elif args[:1] in [['wait'], ['keys'], ['read'], ['rm']]:
     pass
 else:
     sys.exit('Unexpected hc command: ' + repr(args))
@@ -213,7 +231,9 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                    HC_TERMINAL_ID='t1k', HC_TERMINAL_SOCKET=str(d / 'core.sock'),
                    CALL_LOG=str(log), HC_GET_FIXTURE=str(d / 'get.json'),
                    HC_LS_FIXTURE=str(d / 'ls.json'), FORK_TEST_VAR='keep=me',
-                   AGENT_EXIT_DELAY='0', HOME=str(home or d))
+                   AGENT_EXIT_DELAY='0', HOME=str(home or d),
+                   HC_API_FIXTURE=str(Path(__file__).parent / 'fixtures' / 'hc-api.json'),
+                   AGENT_FORK_SEND_RETRY_SECONDS='0')
         env.update(dict(extra_env))
         # A child started with this env models the agent process: /proc/<pid>/
         # environ then holds exactly what the fork should inherit.
@@ -269,7 +289,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert req['method'] == 'terminal.run'
     assert p['name'] == 'investigate-cache-misses'
     assert p['caller'] == 't1k' and p['cwd'] == '/repo'
-    assert p['bg'] is True and p['outlive_parent'] is True
+    assert 'bg' not in p and p['outlive_parent'] is True  # bg is a CLI flag, not an API param
     assert p['argv'][:4] == ['codex', 'fork',
                             '--dangerously-bypass-approvals-and-sandbox', 'sid-1'], p['argv']
     notice = p['argv'][-1]
@@ -340,6 +360,38 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sent[1] == 't99' and 'fork of OpenCode session oc-sid-1' in sent[2], sent
     assert 'Debug task' in sent[2]
     print('PASS: hc fork sends the OpenCode notice separately because opencode takes no positional task')
+
+
+def opencode_fork(tmp, extra_env=()):
+    home = codex_home(tmp, sid='sid-1')
+    oc = home / '.local' / 'share' / 'opencode'
+    oc.mkdir(parents=True)
+    db = oc / 'opencode.db'
+    subprocess.run(['sqlite3', str(db),
+                    'create table session (id text, title text, time_created integer)'],
+                   check=True)
+    subprocess.run(['sqlite3', str(db),
+                    "insert into session values ('oc-sid-1', 't', %d)"
+                    % (int(time.time() * 1000) - 30000)], check=True)
+    return run_hc(title='Opencode fork', fg_agent='opencode', kind='opencode',
+                  home=home, extra_env=extra_env)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    result, calls, req = opencode_fork(tmp, [('HC_SEND_UNAVAILABLE', '2')])
+    assert result.returncode == 0, result.stderr
+    sends = [c for c in calls if c[:1] == ['send']]
+    assert len(sends) == 3 and all(c[1] == 't99' for c in sends), sends
+    print('PASS: hc fork retries the OpenCode notice while hc reports the fork still starting')
+
+with tempfile.TemporaryDirectory() as tmp:
+    result, calls, req = opencode_fork(tmp, [('HC_SEND_UNAVAILABLE', '9'),
+                                             ('AGENT_FORK_SEND_ATTEMPTS', '3')])
+    assert result.returncode != 0, result.stdout
+    assert 'the fork is running in terminal t99' in result.stderr, result.stderr
+    assert 'still starting' in result.stderr, result.stderr
+    assert len([c for c in calls if c[:1] == ['send']]) == 3, calls
+    print('PASS: hc fork reports a running fork with an undelivered notice after bounded retries')
 
 result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle')
 assert result.returncode == 0, result.stderr

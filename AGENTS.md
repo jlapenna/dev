@@ -28,6 +28,10 @@ procedures with the consumer. Do not import private repository history.
 Run `make setup` in each task worktree and `make check` before publication.
 Keep generated skill-evaluation runs in `.evaluation/`, outside `skills/`.
 Fork tests use mock Herdr commands; do not create live panes for a source check.
+The herdr-core mock is held to `tests/fixtures/hc-api.json`, a snapshot of
+hc's OpenRPC API; refresh it with `python3 tests/hc-contract.py --update`
+when `make check` reports that the installed hc differs, and review
+agent-fork against the change.
 Changes to skill routing or behavior should be checked with a realistic prompt
 and the minimum necessary artifacts. Structural checks do not prove better
 agent decisions.
