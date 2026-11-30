@@ -294,7 +294,7 @@ if [ "$backend" = hc ]; then
   [ -n "${fg_pid:-}" ] && [ -r "/proc/$fg_pid/environ" ] && env_in=/proc/$fg_pid/environ
   req=$(jq -Rsc --arg caller "$HC_TERMINAL_ID" --arg cwd "$cwd" \
     '{jsonrpc: "2.0", id: 1, method: "terminal.run", params: {
-        name: "__NAME__", caller: $caller, cwd: $cwd, bg: true,
+        name: "__NAME__", caller: $caller, cwd: $cwd,
         outlive_parent: true,
         env: (reduce split("\u0000")[] as $kv ({};
           if $kv == "" then .
@@ -336,8 +336,20 @@ if [ "$backend" = hc ]; then
       hc keys "$term" down enter >/dev/null
       hc wait "$term" --timeout 60 >/dev/null || true
     fi
-    hc send "$term" "$(notice_for)" >/dev/null ||
-      { echo "ERROR: sending the fork notice failed; do not resend (terminal $term is left open for inspection)" >&2; exit 1; }
+    # terminal.send has no readiness wait: while the agent is still starting
+    # hc refuses with "unavailable" and nothing is typed, so retrying is safe.
+    # Any other refusal may have typed the notice, so it is not retried.
+    notice=$(notice_for)
+    attempt=0
+    until out=$(hc send "$term" "$notice" 2>&1); do
+      attempt=$((attempt + 1))
+      if ! grep -qE '"kind": *"unavailable"' <<<"$out" || [ "$attempt" -ge "${AGENT_FORK_SEND_ATTEMPTS:-12}" ]; then
+        echo "ERROR: the fork is running in terminal $term but its notice was not delivered: $out" >&2
+        echo "Do not start another fork; send the notice to $term once it is ready (hc read $term)." >&2
+        exit 1
+      fi
+      sleep "${AGENT_FORK_SEND_RETRY_SECONDS:-10}"
+    done
   fi
   echo "Forked $label session $sid into a new terminal ($term) named $name, in $cwd."
   echo "The fork was told it is a fork and that the original continues in terminal $source_term."

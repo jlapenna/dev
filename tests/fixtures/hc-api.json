@@ -1,0 +1,110 @@
+{
+  "hc_version": "0.1.17",
+  "methods": {
+    "terminal.run": {
+      "description": "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
+      "params": [
+        "argv",
+        "caller",
+        "cwd",
+        "die_with_parent",
+        "env",
+        "keep",
+        "labels",
+        "line",
+        "name",
+        "no_notify",
+        "no_parent",
+        "on",
+        "outlive_parent",
+        "parent",
+        "rm",
+        "timeout",
+        "wait"
+      ],
+      "errors": [
+        "config",
+        "invalid_params",
+        "invalid_template",
+        "machine_unknown",
+        "name_taken",
+        "not_found",
+        "spawn_failed",
+        "unavailable"
+      ]
+    },
+    "terminal.send": {
+      "description": "Paste text and press Enter, once nobody has typed for ~3 s; keys a person presses meanwhile are held, then delivered. Refuses a blocked program unless `force`.",
+      "params": [
+        "caller",
+        "force",
+        "if",
+        "terminal",
+        "text",
+        "timeout",
+        "wait"
+      ],
+      "errors": [
+        "blocked",
+        "config",
+        "finished",
+        "invalid_params",
+        "machine_unknown",
+        "not_found",
+        "status_mismatch",
+        "unavailable"
+      ]
+    }
+  },
+  "schemas": {
+    "RunResult": [
+      "address",
+      "argv",
+      "cols",
+      "created_ms",
+      "cwd",
+      "die_with_parent",
+      "exit_code",
+      "finished_ms",
+      "first_message",
+      "foreground",
+      "identity",
+      "keep",
+      "labels",
+      "name",
+      "notify",
+      "output",
+      "parent",
+      "paste_gap_ms",
+      "pid",
+      "reason",
+      "records",
+      "reported",
+      "rm",
+      "rows",
+      "screen",
+      "signal",
+      "state",
+      "status",
+      "status_ms",
+      "stop",
+      "submit",
+      "template",
+      "title",
+      "turn",
+      "wait"
+    ],
+    "FirstMessage": [
+      "reason",
+      "sent",
+      "started",
+      "turn"
+    ],
+    "SendResult": [
+      "started",
+      "status",
+      "turn",
+      "wait"
+    ]
+  }
+}
