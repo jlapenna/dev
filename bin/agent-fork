@@ -324,8 +324,11 @@ if [ "$backend" = hc ]; then
   [ -n "$created" ] ||
     { echo "ERROR: hc run failed to start the fork" >&2; exit 1; }
   term=$(jq -er '.address' <<<"$created")
-  if [ "$task_arg" != yes ] ||
-    [ "$(jq -r '.first_message.sent // false' <<<"$created")" != true ]; then
+  # An agent that takes the task as an argument already has it: terminal.run
+  # does not report first-message delivery, so a second send would either
+  # duplicate the task or be refused while the agent starts, failing a fork
+  # that worked. Only an agent without a task argument needs the send.
+  if [ "$task_arg" != yes ]; then
     # A trust dialog or a slow start can drop the first message; read before
     # deciding, then send once readiness is confirmed.
     hc wait "$term" --timeout 60 >/dev/null || true

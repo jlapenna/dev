@@ -176,9 +176,9 @@ elif args[:1] == ['connect']:
     taken = json.loads(Path(os.environ['HC_LS_FIXTURE']).read_text())
     if p['name'] in {t['name'] for t in taken['terminals']}:
         sys.exit(1)
-    sent = len(p['argv']) > 1
+    # The real terminal.run reply reports no first-message delivery.
     print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result':
-                      {'address': 't99', 'first_message': {'sent': sent}}}))
+                      {'address': 't99', 'argv': p['argv'], 'state': 'live'}}))
 elif args[:1] in [['send'], ['wait'], ['keys'], ['read'], ['rm']]:
     pass
 else:
@@ -282,6 +282,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not [k for k in p['env'] if k.startswith('HC_')], p['env']
     assert 't99' in result.stdout and 't1k' in result.stdout
     assert not [c for c in calls if c[:1] == ['run']], calls
+    assert not [c for c in calls if c[:1] == ['send']], calls  # argv already carries the task
     print('PASS: hc fork asks the core to run the agent fork command with the notice and the agent env')
 
 with tempfile.TemporaryDirectory() as tmp:
