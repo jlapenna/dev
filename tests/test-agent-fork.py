@@ -393,6 +393,25 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len([c for c in calls if c[:1] == ['send']]) == 3, calls
     print('PASS: hc fork reports a running fork with an undelivered notice after bounded retries')
 
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp) / 'home'
+    conv = home / '.gemini' / 'antigravity-cli' / 'conversations'
+    conv.mkdir(parents=True)
+    db = conv / 'agy-sid-1.db'
+    db.write_bytes(b'')
+    result, calls, req = run_hc(topology='tab', title='Agy hc fork', fg_agent='agy',
+                                kind='agy', home=home,
+                                extra_env=[('HC_SEND_UNAVAILABLE', '1')])
+    assert result.returncode == 0, result.stderr
+    assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
+                                     '--conversation', 'agy-sid-1'], req['params']['argv']
+    sends = [c for c in calls if c[:1] == ['send']]
+    assert len(sends) == 4 and all(c[1] == 't99' for c in sends), sends
+    assert sends[0][2] == '/fork' and sends[1][2] == '/fork', sends
+    assert sends[2][2] == '/rename Agy hc fork', sends
+    assert 'fork of Antigravity session agy-sid-1' in sends[3][2] and 'Debug task' in sends[3][2], sends
+    print('PASS: hc fork launches Antigravity without a positional task, forks, renames, then sends the notice')
+
 result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle')
 assert result.returncode == 0, result.stderr
 get_wait = [c for c in calls if c[:1] == ['wait']]
