@@ -206,7 +206,7 @@ case "$kind" in
     bin=agy
     args=(--dangerously-skip-permissions --conversation "$sid")
     extra=""
-    task_arg=yes
+    task_arg=no  # agy takes no positional task and branches with /fork via `hc send`
     ;;
   claude)
     label=Claude
@@ -339,17 +339,27 @@ if [ "$backend" = hc ]; then
     # terminal.send has no readiness wait: while the agent is still starting
     # hc refuses with "unavailable" and nothing is typed, so retrying is safe.
     # Any other refusal may have typed the notice, so it is not retried.
-    notice=$(notice_for)
-    attempt=0
-    until out=$(hc send "$term" "$notice" 2>&1); do
-      attempt=$((attempt + 1))
-      if ! grep -qE '"kind": *"unavailable"' <<<"$out" || [ "$attempt" -ge "${AGENT_FORK_SEND_ATTEMPTS:-12}" ]; then
-        echo "ERROR: the fork is running in terminal $term but its notice was not delivered: $out" >&2
-        echo "Do not start another fork; send the notice to $term once it is ready (hc read $term)." >&2
-        exit 1
+    hc_send_retry() {
+      local msg=$1 what=$2 attempt=0 out
+      until out=$(hc send "$term" "$msg" 2>&1); do
+        attempt=$((attempt + 1))
+        if ! grep -qE '"kind": *"unavailable"' <<<"$out" || [ "$attempt" -ge "${AGENT_FORK_SEND_ATTEMPTS:-12}" ]; then
+          echo "ERROR: the fork is running in terminal $term but its $what was not delivered: $out" >&2
+          echo "Do not start another fork; send the notice to $term once it is ready (hc read $term)." >&2
+          exit 1
+        fi
+        sleep "${AGENT_FORK_SEND_RETRY_SECONDS:-10}"
+      done
+    }
+    if [ "$kind" = agy ]; then
+      # Antigravity resumes the original conversation via --conversation and
+      # branches it locally with /fork before any rename or notice is sent.
+      hc_send_retry /fork "/fork command"
+      if [ -n "$title" ]; then
+        hc_send_retry "/rename $title" "title rename"
       fi
-      sleep "${AGENT_FORK_SEND_RETRY_SECONDS:-10}"
-    done
+    fi
+    hc_send_retry "$(notice_for)" notice
   fi
   echo "Forked $label session $sid into a new terminal ($term) named $name, in $cwd."
   echo "The fork was told it is a fork and that the original continues in terminal $source_term."
