@@ -165,7 +165,16 @@ if args[:1] == ['get']:
     get = json.loads(Path(os.environ['HC_GET_FIXTURE']).read_text())
     if args[1] not in get:
         sys.exit('unknown terminal ' + args[1])
-    print(json.dumps(get[args[1]]))
+    term = get[args[1]]
+    # Model a turn still running when the exit watcher starts: the first
+    # HC_WORKING_GETS reads of the exiting terminal report it working.
+    if args[1] == os.environ.get('HC_EXIT_TERM'):
+        state = Path(os.environ['CALL_LOG'] + '.gets')
+        n = int(state.read_text()) if state.exists() else 0
+        state.write_text(str(n + 1))
+        if n < int(os.environ.get('HC_WORKING_GETS', '0')):
+            term = dict(term, status={'app': 'codex', 'state': 'working'})
+    print(json.dumps(term))
 elif args[:1] == ['ls']:
     print(Path(os.environ['HC_LS_FIXTURE']).read_text())
 elif args[:1] == ['connect']:
@@ -235,7 +244,8 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                    HC_LS_FIXTURE=str(d / 'ls.json'), FORK_TEST_VAR='keep=me',
                    AGENT_EXIT_DELAY='0', HOME=str(home or d),
                    HC_API_FIXTURE=str(Path(__file__).parent / 'fixtures' / 'hc-api.json'),
-                   AGENT_FORK_SEND_RETRY_SECONDS='0')
+                   AGENT_FORK_SEND_RETRY_SECONDS='0', AGENT_EXIT_TIMEOUT='3',
+                   HC_EXIT_TERM=exit_term or '')
         env.update(dict(extra_env))
         # A child started with this env models the agent process: /proc/<pid>/
         # environ then holds exactly what the fork should inherit.
@@ -254,10 +264,12 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
             if model:
                 model.terminate()
         if topology == 'exit':
-            deadline = time.monotonic() + 5
+            # The watcher polls until the turn settles (or AGENT_EXIT_TIMEOUT
+            # passes when it never does), so wait for its /exit or its timeout.
+            deadline = time.monotonic() + 6
             while time.monotonic() < deadline:
-                n = log.read_text().count('\n') if log.exists() else 0
-                if n >= (5 if exit_status == 'idle' else 3):
+                text = log.read_text() if log.exists() else ''
+                if '"/exit"' in text:
                     break
                 time.sleep(0.05)
             time.sleep(0.2)
@@ -414,7 +426,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert 'fork of Antigravity session agy-sid-1' in sends[3][2] and 'Debug task' in sends[3][2], sends
     print('PASS: hc fork launches Antigravity without a positional task, forks, renames, then sends the notice')
 
-result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle')
+# agent-fork exit runs mid-turn, so the first status read says working.
+result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle',
+                           extra_env=[('HC_WORKING_GETS', '1')])
 assert result.returncode == 0, result.stderr
 get_wait = [c for c in calls if c[:1] == ['wait']]
 assert get_wait and get_wait[0][:2] == ['wait', 't99'], calls
@@ -423,6 +437,13 @@ assert final_gets, calls
 assert ['send', 't99', '/exit'] in calls, calls
 assert ['rm', 't99'] not in calls  # hc kill/rm only when it exits on its own
 print('PASS: hc exit waits for the turn, then sends /exit')
+
+result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle',
+                           extra_env=[('HC_WORKING_GETS', '2')])
+assert result.returncode == 0, result.stderr
+assert ['send', 't99', '/exit'] in calls, calls
+assert len([c for c in calls if c[:1] == ['wait']]) >= 2, calls
+print('PASS: hc exit keeps waiting when hc wait returns early mid-turn')
 
 result, calls, req = run_hc('exit', exit_term='t99', exit_status='working')
 assert result.returncode == 0, result.stderr
