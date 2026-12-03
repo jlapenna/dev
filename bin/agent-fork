@@ -53,16 +53,23 @@ if [ "$where" = exit ]; then
     self=$(hc get "$HC_TERMINAL_ID" --json | jq -er '.address')
     # Detached so it outlives this tool call. It waits for the turn (and its
     # final report) to finish, and stands down if the session is busy again.
+    # `hc wait` on one's own terminal also returns at once for unseen news or
+    # a message (reason "message"), while the turn is still working, so loop
+    # on the status until the turn settles or the timeout passes.
     setsid -f bash -c '
-      term=$1 delay=$2
-      hc wait "$term" --timeout 1800 >/dev/null || exit
+      term=$1 delay=$2 timeout=$3
+      state() { hc get "$term" --json | jq -r "(.status | if type == \"object\" then .state else . end) // \"\""; }
+      settled() { case $(state) in "" | idle | done) return 0 ;; *) return 1 ;; esac; }
+      deadline=$((SECONDS + timeout))
+      until settled; do
+        [ "$SECONDS" -lt "$deadline" ] || exit
+        hc wait "$term" --timeout 60 >/dev/null 2>&1
+        sleep 1
+      done
       sleep "$delay"
-      case $(hc get "$term" --json | jq -r "(.status | if type == \"object\" then .state else . end) // \"\"") in
-        "" | idle | done) ;;
-        *) exit ;;
-      esac
+      settled || exit
       hc send "$term" /exit >/dev/null
-    ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" </dev/null >/dev/null 2>&1
+    ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" "${AGENT_EXIT_TIMEOUT:-1800}" </dev/null >/dev/null 2>&1
     echo "This session exits and terminal $self closes once the current turn ends."
     exit 0
   fi
