@@ -57,7 +57,7 @@ if [ "$where" = exit ]; then
       term=$1 delay=$2
       hc wait "$term" --timeout 1800 >/dev/null || exit
       sleep "$delay"
-      case $(hc get "$term" --json | jq -r ".status // \"\"") in
+      case $(hc get "$term" --json | jq -r "(.status | if type == \"object\" then .state else . end) // \"\"") in
         "" | idle | done) ;;
         *) exit ;;
       esac

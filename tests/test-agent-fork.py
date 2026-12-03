@@ -220,7 +220,9 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                 'foreground': {'name': 'codex', 'pid': 0}}}
         if exit_term:
             got[exit_term] = {'address': exit_term, 'agent': 'codex',
-                              'status': exit_status,
+                              # hc reports status as {"app", "state", "msg"}.
+                              'status': ({'app': 'codex', 'state': exit_status}
+                                         if exit_status else None),
                               'foreground': {'name': 'codex'}}
         ls = {'terminals': [{'address': 't1k', 'name': 'src'}] +
               [{'address': 'tx%d' % n, 'name': n_} for n, n_ in enumerate(taken)]}
