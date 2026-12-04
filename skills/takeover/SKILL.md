@@ -188,4 +188,6 @@ take the tasks on yourself in the spawning session.
 - `scripts/find-session.sh` — descriptor to transcript path and harness.
 - `scripts/extract-transcript.py` — condensed extract for Claude, Codex and
   OpenCode transcripts; `--since`, `--last`, `--out`.
+- `scripts/transcripts.py` — the shared transcript locator and parser;
+  revive-tmux-session uses it too.
 - `references/brief-template.md` — the brief layout above.

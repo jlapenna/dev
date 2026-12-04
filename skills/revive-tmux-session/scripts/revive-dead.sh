@@ -19,6 +19,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The transcript parser is shared with, and owned by, the takeover skill.
+TRANSCRIPTS="$SCRIPT_DIR/../../takeover/scripts/transcripts.py"
 
 KIND="${1:?usage: revive-dead.sh <claude|codex> <session-id> <cwd> [window-name] [flags...]}"
 SESSION_ID="${2:?usage: revive-dead.sh <claude|codex> <session-id> <cwd> [window-name] [flags...]}"
@@ -46,21 +48,8 @@ fi
 
 # Sanity-check the session id actually has a transcript before we launch an
 # interactive picker by accident on a typo.
-TRANSCRIPT=""
-if [ "$KIND" = "claude" ]; then
-  PROJDIR=$(printf '%s' "$CWD" | tr '/.' '-')
-  TRANSCRIPT="$HOME/.claude/projects/$PROJDIR/$SESSION_ID.jsonl"
-  [ -f "$TRANSCRIPT" ] || { echo "warning: no transcript found at $TRANSCRIPT -- session id or cwd may be wrong." >&2; TRANSCRIPT=""; }
-else
-  shopt -s nullglob
-  matches=("$HOME/.codex/sessions"/*/*/*/"rollout-"*"-$SESSION_ID.jsonl")
-  shopt -u nullglob
-  if [ "${#matches[@]}" -gt 0 ]; then
-    TRANSCRIPT="${matches[0]}"
-  else
-    echo "warning: no rollout file found ending in $SESSION_ID.jsonl -- session id may be wrong." >&2
-  fi
-fi
+TRANSCRIPT=$(python3 "$TRANSCRIPTS" locate "$KIND" "$SESSION_ID" "$CWD") \
+  || { echo "warning: no $KIND transcript found for $SESSION_ID${CWD:+ in $CWD} -- session id or cwd may be wrong." >&2; TRANSCRIPT=""; }
 
 # Refuse sub-agent threads. They are recorded like sessions but are not
 # driveable: codex resumes them read-only ("Viewing sub-agent -- direct input
@@ -68,18 +57,15 @@ fi
 # window you cannot type into -- observed live, three at once, because the
 # old `originator == codex-tui` filter classed them as ordinary sessions.
 if [ -n "$TRANSCRIPT" ]; then
-  META="$SCRIPT_DIR/transcript-meta.py"
-  if [ -x "$META" ] || [ -f "$META" ]; then
-    meta_row=$(python3 "$META" --fast "$TRANSCRIPT" 2>/dev/null || true)
-    if [ -n "$meta_row" ]; then
-      IFS=$'\x1f' read -r _ _ _ _ meta_interactive _ _ meta_parent _ <<<"$meta_row"
-      if [ "$meta_interactive" = "no" ]; then
-        echo "error: $SESSION_ID is a sub-agent/non-interactive thread${meta_parent:+ spawned by $meta_parent}, not a top-level session." >&2
-        echo "  Resuming it yields a read-only window with input disabled." >&2
-        [ -n "$meta_parent" ] && echo "  Revive its parent instead:  revive-dead.sh $KIND $meta_parent '$CWD'" >&2
-        echo "  To do it anyway, run the CLI by hand in that directory." >&2
-        exit 1
-      fi
+  meta_row=$(python3 "$TRANSCRIPTS" meta --fast "$TRANSCRIPT" 2>/dev/null || true)
+  if [ -n "$meta_row" ]; then
+    IFS=$'\x1f' read -r _ _ _ _ meta_interactive _ _ meta_parent _ <<<"$meta_row"
+    if [ "$meta_interactive" = "no" ]; then
+      echo "error: $SESSION_ID is a sub-agent/non-interactive thread${meta_parent:+ spawned by $meta_parent}, not a top-level session." >&2
+      echo "  Resuming it yields a read-only window with input disabled." >&2
+      [ -n "$meta_parent" ] && echo "  Revive its parent instead:  revive-dead.sh $KIND $meta_parent '$CWD'" >&2
+      echo "  To do it anyway, run the CLI by hand in that directory." >&2
+      exit 1
     fi
   fi
 fi

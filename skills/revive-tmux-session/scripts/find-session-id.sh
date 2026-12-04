@@ -12,11 +12,8 @@
 # practice the gap between process start and first transcript write is a few
 # seconds to under a minute, so a tight match is a strong signal.
 #
-# All transcript parsing is delegated to transcript-meta.py. It used to be
-# done with inline `grep`, which produced three separate silent-failure bugs
-# (nested "cwd" matches, a 4000-byte window that missed the first
-# "timestamp" when a large summary record led the file, and a pipefail abort
-# on files lacking the field). See the header of transcript-meta.py.
+# All transcript parsing goes through takeover's transcripts.py; see its
+# header for the silent-failure bugs inline grep parsing caused.
 #
 # Gotcha this script still guards: `date -u -d "STRING"` parses STRING as if
 # it were ALREADY UTC when STRING has no explicit zone (e.g. `ps -o lstart=`
@@ -29,7 +26,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-META="$SCRIPT_DIR/transcript-meta.py"
+# The transcript parser is shared with, and owned by, the takeover skill.
+TRANSCRIPTS="$SCRIPT_DIR/../../takeover/scripts/transcripts.py"
 
 PID="${1:?usage: find-session-id.sh <pid> [claude|codex]}"
 KIND="${2:-claude}"
@@ -89,8 +87,7 @@ if [ "$KIND" = "codex" ]; then
   SCOPE="$ROOT/$DAY1${DAY2:+ and $ROOT/$DAY2}"
 else
   # Claude Code's project-dir encoding: cwd with every '/' and '.' -> '-'.
-  PROJDIR=$(printf '%s' "$CWD" | tr '/.' '-')
-  ROOT="$HOME/.claude/projects/$PROJDIR"
+  ROOT="$HOME/.claude/projects/$(printf '%s' "$CWD" | tr '/.' '-')"
   echo "project dir: $ROOT" >&2
   [ -d "$ROOT" ] || { echo "No project dir found for this cwd — can't correlate." >&2; exit 1; }
   find "$ROOT" -maxdepth 1 -name '*.jsonl' >> "$CANDIDATES"
@@ -132,7 +129,7 @@ for require_interactive in yes no; do
     fi
     # --fast: identity only. Correlation never needs `classification`, and
     # computing it would mean reading every candidate file end-to-end.
-  done < <(python3 "$META" --fast - < "$CANDIDATES")
+  done < <(python3 "$TRANSCRIPTS" meta --fast - < "$CANDIDATES")
 done
 
 if [ -z "$best_id" ]; then

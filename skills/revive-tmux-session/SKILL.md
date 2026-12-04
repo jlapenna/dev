@@ -6,7 +6,9 @@ description: Find `claude` or `codex` CLI processes still running after their tm
 # Revive Tmux Session
 
 Requires Linux `/proc`, tmux, Bash 4+, GNU core utilities, Python 3, and the
-corresponding installed CLI. It reads the standard per-user transcript stores.
+corresponding installed CLI. It reads the standard per-user transcript stores
+through the [takeover](../takeover/SKILL.md) skill's `scripts/transcripts.py`,
+so install `takeover` beside this skill.
 
 ## Why this exists
 
@@ -179,7 +181,7 @@ that resuming rewrote anything.
 
 Before changing or debugging the scripts, or when a lookup returns no match or
 the wrong session, read [script internals](references/script-internals.md). It
-covers the `transcript-meta.py` row format, session-id correlation and its
+covers the transcript metadata row format, session-id correlation and its
 date and compaction traps, how `find-dead-sessions.sh` classifies sessions,
 and how to test the scripts without disturbing live sessions.
 

@@ -134,7 +134,7 @@ check('resolve Antigravity session by prefix', res.returncode == 0 and f'agy\t{a
 res = run('extract-agy', [sys.executable, TAKE / 'extract-transcript.py', agy])
 check('Antigravity task and tool call retained', 'Fix agy title sync in Herdr.' in res.stdout and 'CALL read_file' in res.stdout, res.stdout[:500])
 
-res = run('metadata-batch', [sys.executable, REV / 'transcript-meta.py', claude, subclaude, top, sub])
+res = run('metadata-batch', [sys.executable, TAKE / 'transcripts.py', 'meta', claude, subclaude, top, sub])
 rows = [line.split('\x1f') for line in res.stdout.splitlines()]
 check('metadata row has nine fields with empty parent preserved', len(rows) == 4 and all(len(r) == 9 for r in rows) and rows[2][7] == '', repr(rows))
 check('Claude compaction header does not hide cwd', rows[0][3] == str(RECORDED), repr(rows[0]))
@@ -147,8 +147,11 @@ custom = write_jsonl(codex_path(customid), [meta(customid),
     {'type': 'response_item', 'payload': {'type': 'custom_tool_call_output', 'call_id': 'custom-a', 'output': 'Success'}},
     {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Patch applied.'}]}},
 ])
-res = run('custom-call-completed', [sys.executable, REV / 'transcript-meta.py', custom])
+res = run('custom-call-completed', [sys.executable, TAKE / 'transcripts.py', 'meta', custom])
 check('completed custom call must not be classified cut off', 'ended mid tool-call' not in res.stdout, res.stdout)
+
+res = run('locate-claude', [sys.executable, TAKE / 'transcripts.py', 'locate', 'claude', 'fixture-claude', RECORDED])
+check('shared locator maps Claude id and cwd to its transcript', res.returncode == 0 and res.stdout.strip() == str(claude), res.stdout + res.stderr)
 
 res = run('infer-string-claude', [sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-claude', RECORDED])
 check('plain string Claude task uniquely infers matching worktree', res.returncode == 0 and res.stdout.strip() == str(LINKED), res.stdout + res.stderr)

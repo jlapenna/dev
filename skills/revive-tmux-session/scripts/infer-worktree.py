@@ -7,57 +7,26 @@ the primary checkout because it can put unrelated changes on the wrong branch.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+# The transcript parser is shared with, and owned by, the takeover skill.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "takeover" / "scripts"))
+import transcripts  # noqa: E402
+
 
 def git(cwd: str, *args: str) -> str:
     return subprocess.check_output(["git", "-C", cwd, *args], text=True, stderr=subprocess.DEVNULL).strip()
 
 
-def transcript(kind: str, session_id: str, cwd: str) -> Path | None:
-    home = Path.home()
-    if kind == "codex":
-        matches = list((home / ".codex" / "sessions").glob(f"*/*/*/rollout-*-{session_id}.jsonl"))
-        return matches[0] if matches else None
-    project = cwd.replace("/", "-").replace(".", "-")
-    path = home / ".claude" / "projects" / project / f"{session_id}.jsonl"
-    return path if path.is_file() else None
-
-
-def user_text(path: Path, kind: str) -> str:
-    parts: list[str] = []
-    for line in path.open(errors="replace"):
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if kind == "codex":
-            payload = event.get("payload", {})
-            if event.get("type") != "response_item" or payload.get("type") != "message" or payload.get("role") != "user":
-                continue
-            for item in payload.get("content", []):
-                if item.get("type") == "input_text":
-                    value = item.get("text", "")
-                    if not value.startswith("# AGENTS.md") and not value.startswith("<environment_context>"):
-                        parts.append(value)
-        elif event.get("type") == "user":
-            message = event.get("message", {})
-            content = message.get("content", "")
-            blocks = [content] if isinstance(content, str) else [
-                block.get("text", "") for block in content
-                if isinstance(block, dict) and block.get("type") == "text"
-            ] if isinstance(content, list) else []
-            for value in blocks:
-                if not value.startswith(("# AGENTS.md", "<environment_context>")):
-                    parts.append(value)
+def user_text(path: Path) -> str:
+    _, rows = transcripts.load(path)
     # The latest requests identify the active task; old task instructions
     # would otherwise steer a revived session onto a superseded worktree.
-    return "\n".join(parts[-20:])
+    return "\n".join([text for _, role, text in rows if role == "user"][-20:])
 
 
 def worktrees(repo: str) -> list[tuple[str, str]]:
@@ -95,10 +64,10 @@ def main() -> int:
         print(recorded_cwd)
         return 0
 
-    source = transcript(kind, session_id, recorded_cwd)
+    source = transcripts.locate(kind, session_id, recorded_cwd)
     if not source:
         return 1
-    text = user_text(source, kind)
+    text = user_text(source)
     text_normalized = normalized(text)
     # Users commonly omit the '#' in a follow-up such as "you do 4322".
     # Four-or-more digit values avoid mistaking dates, counts, and versions
