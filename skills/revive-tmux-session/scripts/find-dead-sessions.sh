@@ -21,6 +21,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The transcript parser is shared with, and owned by, the takeover skill.
+TRANSCRIPTS="$SCRIPT_DIR/../../takeover/scripts/transcripts.py"
 
 HOURS="${1:-4}"
 FILTER="${2:-}"
@@ -131,11 +133,9 @@ skipped_sub=0
 
 # ---- candidate transcripts, both CLIs, newest first ----
 #
-# All parsing goes through transcript-meta.py (one batched invocation) rather
-# than a python heredoc per file. Besides being much faster on a few hundred
-# candidates, it is the only place that knows how to read these formats
-# correctly -- see that script's header for the three silent-failure bugs
-# that inline parsing kept reintroducing.
+# All parsing goes through takeover's transcripts.py (one batched
+# invocation): fast on a few hundred candidates, and the only place that
+# reads these formats correctly -- see its header.
 CANDIDATES=$(mktemp)
 trap 'rm -f "$CANDIDATES"' EXIT
 {
@@ -161,7 +161,7 @@ while IFS=$'\x1f' read -r _f kind session_id file_cwd interactive mtime _start _
   # This used to filter on `originator == "codex-tui"`, which is WRONG --
   # sub-agent threads report that originator too, so every one of them came
   # through as a revivable session. The working discriminator is
-  # thread_source (see transcript-meta.py).
+  # thread_source (see transcripts.py).
   if [ "$interactive" != "yes" ]; then
     skipped_sub=$(( skipped_sub + 1 ))
     continue
@@ -188,7 +188,7 @@ while IFS=$'\x1f' read -r _f kind session_id file_cwd interactive mtime _start _
     echo "  revive: $SCRIPT_DIR/revive-dead.sh $kind $session_id '$file_cwd' [window-name] [flags...]"
   fi
   echo
-done < <(python3 "$SCRIPT_DIR/transcript-meta.py" - < "$CANDIDATES" | sort -t$'\x1f' -k6,6nr)
+done < <(python3 "$TRANSCRIPTS" meta - < "$CANDIDATES" | sort -t$'\x1f' -k6,6nr)
 
 if [ "$found_any" -eq 0 ]; then
   echo "No dead sessions found in the last ${HOURS}h${FILTER:+ under $FILTER}."

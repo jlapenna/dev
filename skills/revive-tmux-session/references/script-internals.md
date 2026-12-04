@@ -3,10 +3,11 @@
 Read from [revive-tmux-session](../SKILL.md) before changing or debugging
 its scripts, or when a lookup returns no match or the wrong session.
 
-## Parsing: everything goes through `transcript-meta.py`
+## Parsing: everything goes through takeover's `transcripts.py`
 
-`scripts/transcript-meta.py` is the single parser. Given paths (argv, or `-`
-for stdin) it emits one row per file:
+The takeover skill's `scripts/transcripts.py` is the single parser, shared with
+this skill. `transcripts.py meta [--fast] <paths>|-` (paths on argv, or
+`-` for stdin) emits one row per file:
 
 ```
 path kind session_id cwd interactive mtime_epoch start_epoch parent_id classification
