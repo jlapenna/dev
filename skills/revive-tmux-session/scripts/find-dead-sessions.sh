@@ -3,8 +3,8 @@
 # fully exited -- not an orphan (find-orphans.sh's job: alive, no pane),
 # but genuinely gone, e.g. because the pane's shell wrapped a single `codex
 # ...`/`claude ...` invocation and closed the instant that process exited
-# (tmux has no remain-on-exit by default, so the window just vanishes,
-# taking any final answer with it unless you were watching).
+# (with tmux's default remain-on-exit off), or because the pane, window or
+# tmux server was killed. remain-on-exit on prevents only the first case.
 #
 # There is no /proc entry left to correlate from for these, so unlike
 # find-orphans.sh this works backwards from the transcript files

@@ -35,13 +35,22 @@ Both CLIs are supported. The two process shapes differ:
    entry left at all — only the transcript file on disk. This happens more
    than you'd expect: if a pane's shell was wrapping a single one-shot
    invocation (e.g. `codex --dangerously-bypass-approvals-and-sandbox
-   "<task>"`), the process finishing its task ends the shell too, and since
-   tmux has no `remain-on-exit` by default the window just vanishes at that
-   instant — taking any final answer with it if you weren't watching. It
-   also happens after a plain interrupt (Esc/Ctrl-C mid-turn) if the pane
-   gets closed afterward without resuming first. `find-dead-sessions.sh` +
-   `revive-dead.sh` handle this case, working backwards from transcripts
-   instead of forwards from a live pid.
+   "<task>"`), the process finishing its task ends the shell too, and with
+   tmux's default `remain-on-exit off` the window vanishes at that instant,
+   taking any final answer with it. It also happens when a pane, window or
+   tmux server is killed (`kill-pane`, closing the window, a reboot) or when
+   a pane is closed after a plain interrupt (Esc/Ctrl-C mid-turn) without
+   resuming first. `find-dead-sessions.sh` + `revive-dead.sh` handle this
+   case, working backwards from transcripts instead of forwards from a live
+   pid.
+
+   `set -g remain-on-exit on` in `~/.tmux.conf` prevents only the first of
+   these: the exited pane stays with its final output, shows as dead
+   (`tmux list-panes -a -f '#{pane_dead}'`), and `tmux respawn-pane -k -t
+   <pane> 'claude --resume <id>'` (or `codex resume <id>`) reuses it.
+   `failed` is not enough, because a finished one-shot task exits 0. A killed
+   pane, window or server is destroyed regardless of `remain-on-exit`, so
+   the transcript scan is still needed for those.
 
 ## Quick start
 
