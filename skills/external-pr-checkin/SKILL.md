@@ -43,8 +43,8 @@ python3 <skill-dir>/scripts/discover_prs.py --include-admin-orgs
 Administered organizations come from the authenticated identity's memberships,
 so they are detected only for the default author, not with `--author`.
 
-It paginates the open-PR search, deduplicates by PR URL, and reports search truncation
-or failures explicitly. Its output is discovery metadata, **not live merge/CI
+It runs `gh search prs` with the exclusions in the query, deduplicates by PR
+URL, and reports search truncation or failures explicitly. Its output is discovery metadata, **not live merge/CI
 evidence**. If `complete` is false or a repository is inaccessible, name the
 coverage gap; narrow/partition an affected search if useful, but do not call the
 result "all PRs". An auth/API failure is not an empty portfolio.

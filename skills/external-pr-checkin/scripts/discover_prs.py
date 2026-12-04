@@ -8,68 +8,55 @@ import re
 import subprocess
 import sys
 
+SEARCH_CAP = 1000  # GitHub search exposes at most 1,000 results.
+FIELDS = "repository,number,title,url,state,updatedAt,isDraft"
+
 
 class DiscoveryError(Exception):
     pass
 
 
-def github(endpoint, fields=None):
-    command = ["gh", "api", "--method", "GET", endpoint]
-    for key, value in (fields or {}).items():
-        command += ["-f", f"{key}={value}"]
+def gh(args):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DiscoveryError(f"GitHub request failed: {type(exc).__name__}") from exc
     if result.returncode:
         # Do not echo arbitrary CLI output, which can include credential details.
-        raise DiscoveryError(f"gh api {endpoint} exited {result.returncode}")
+        raise DiscoveryError(f"gh {args[0]} {args[1]} exited {result.returncode}")
+    return result.stdout
+
+
+def search(author, exclusions, run=gh):
+    """Open PRs by author through `gh search prs`, which paginates itself."""
+    command = ["search", "prs", f"--author={author}", "--state=open",
+               f"--limit={SEARCH_CAP}", "--sort=updated", f"--json={FIELDS}",
+               "--", *exclusions]
+    metadata = {"query": " ".join(command[2:]), "problems": []}
     try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise DiscoveryError(f"Invalid JSON from {endpoint}") from exc
+        items = json.loads(run(command))
+    except DiscoveryError as exc:
+        items = []
+        metadata["problems"].append(str(exc))
+    except json.JSONDecodeError:
+        items = []
+        metadata["problems"].append("Invalid JSON from gh search prs")
+    if len(items) >= SEARCH_CAP:
+        metadata["problems"].append(
+            f"Search cap: {len(items)} results reached GitHub's 1,000-result limit")
+    unique = {item["url"]: item for item in items}
+    metadata.update(fetched=len(unique), complete=not metadata["problems"])
+    return list(unique.values()), metadata
 
 
-def search(query, api=github):
-    items, problems, total = [], [], 0
-    for page in range(1, 11):  # GitHub search exposes at most 1,000 results.
-        try:
-            response = api("search/issues", {"q": query, "per_page": 100,
-                                             "page": page, "sort": "updated",
-                                             "order": "desc"})
-        except DiscoveryError as exc:
-            problems.append(str(exc))
-            break
-        total = max(total, response["total_count"])
-        if response.get("incomplete_results"):
-            problems.append("GitHub reported incomplete_results")
-        batch = response["items"]
-        items.extend(batch)
-        if len(items) >= min(total, 1000) or not batch:
-            break
-    unique = {item["html_url"]: item for item in items}
-    if total > 1000:
-        problems.append(f"Search cap: {total} matches exceed GitHub's 1,000-result limit")
-    if len(unique) < min(total, 1000):
-        problems.append(f"Search returned {len(unique)} distinct PRs of {total} matches")
-    return list(unique.values()), {"query": query, "total_count": total,
-                                  "fetched": len(unique),
-                                  "complete": not problems,
-                                  "problems": list(dict.fromkeys(problems))}
-
-
-def admin_orgs(api=github):
+def admin_orgs(run=gh):
     """Organizations the authenticated user administers; their repos are the user's own."""
-    orgs = []
-    for page in range(1, 11):
-        batch = api("user/memberships/orgs", {"state": "active", "per_page": 100, "page": page})
-        orgs += [m["organization"]["login"] for m in batch if m.get("role") == "admin"]
-        if len(batch) < 100:
-            return sorted(orgs, key=str.casefold)
-    raise DiscoveryError("More than 1,000 organization memberships")
+    out = run(["api", "--paginate", "user/memberships/orgs?state=active",
+               "--jq", '.[] | select(.role == "admin") | .organization.login'])
+    return sorted(out.split(), key=str.casefold)
 
 
-def discover(author, exclude_owners=(), exclude_repos=(), api=github, now=None,
+def discover(author, exclude_owners=(), exclude_repos=(), run=gh, now=None,
              own_orgs=(), problems=()):
     now = now or datetime.now(timezone.utc)
     own = sorted({org.casefold(): org for org in own_orgs
@@ -77,25 +64,25 @@ def discover(author, exclude_owners=(), exclude_repos=(), api=github, now=None,
     owners = {author.casefold(), *(owner.casefold() for owner in exclude_owners),
               *(org.casefold() for org in own)}
     repos = {repo.casefold() for repo in exclude_repos}
-    # Exclude the author's own accounts before the search cap, not only after
-    # fetching: a busy personal portfolio can otherwise hide upstream results.
-    exclusions = (f"-user:{author}" + "".join(f" -org:{org}" for org in own)
-                  + "".join(f" -repo:{repo}" for repo in sorted(repos)))
-    items, metadata = search(f"is:pr author:{author} is:open {exclusions}", api)
+    # Exclude the author's own accounts in the query, not only after fetching:
+    # a busy personal portfolio can otherwise hide upstream results behind the cap.
+    exclusions = ([f"-user:{author}"] + [f"-org:{org}" for org in own]
+                  + [f"-repo:{repo}" for repo in sorted(repos)])
+    items, metadata = search(author, exclusions, run)
     found, excluded = {}, set()
     for item in items:
         if item["state"] != "open":
             continue
-        # repository_url is the base repository, never the contributor fork.
-        repository = item["repository_url"].rsplit("/repos/", 1)[-1]
+        # repository is the base repository, never the contributor fork.
+        repository = item["repository"]["nameWithOwner"]
         if repository.split("/", 1)[0].casefold() in owners or repository.casefold() in repos:
-            excluded.add(item["html_url"])
+            excluded.add(item["url"])
             continue
-        found[item["html_url"]] = {
+        found[item["url"]] = {
             "repository": repository, "number": item["number"],
-            "title": item["title"], "url": item["html_url"],
-            "search_state": item["state"], "updated_at": item["updated_at"],
-            "draft": item.get("draft"),
+            "title": item["title"], "url": item["url"],
+            "search_state": item["state"], "updated_at": item["updatedAt"],
+            "draft": item.get("isDraft"),
         }
     return {"checked_at": now.isoformat(), "author": author,
             "scope": {"open": "all", "own_admin_orgs": own,
@@ -115,7 +102,7 @@ def main():
                         help="Treat organizations you administer as external")
     args = parser.parse_args()
     try:
-        author = args.author or github("user")["login"]
+        author = args.author or gh(["api", "user", "--jq", ".login"]).strip()
         if not re.fullmatch(r"[A-Za-z0-9-]+", author):
             parser.error("--author must be a GitHub login, not a search expression")
         if any(not re.fullmatch(r"[A-Za-z0-9-]+", owner) for owner in args.exclude_owner):
@@ -127,7 +114,7 @@ def main():
         if not args.include_admin_orgs and not args.author:
             try:
                 own = admin_orgs()
-            except (DiscoveryError, KeyError, TypeError) as exc:
+            except DiscoveryError as exc:
                 # Without membership data, own organizations may appear as external.
                 problems.append(f"Could not list administered organizations: {exc}")
         report = discover(author, args.exclude_owner, args.exclude_repo,
