@@ -165,17 +165,25 @@ case "$backend" in
         done
         ;;
       agy)
-        # Antigravity keeps one SQLite database per conversation, named by its
-        # id and written while the conversation runs.
-        newest=0
-        for f in "$HOME/.gemini/antigravity-cli/conversations"/*.db; do
-          [ -e "$f" ] || continue
-          fm=$(stat -c %Y "$f")000
-          [ "$fm" -ge "$since" ] && [ "$fm" -gt "$newest" ] || continue
-          newest=$fm
-          sid=${f##*/}
-          sid=${sid%.db}
-        done
+        # Antigravity sets ANTIGRAVITY_CONVERSATION_ID in every tool call;
+        # prefer it over mtime scanning so concurrent agy sessions cannot
+        # collide and resumed conversations (whose .db stays uncheckpointed
+        # while .db-wal grows) still resolve.
+        if [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then
+          sid=$ANTIGRAVITY_CONVERSATION_ID
+        else
+          newest=0
+          for f in "$HOME/.gemini/antigravity-cli/conversations"/*.db \
+                   "$HOME/.gemini/antigravity-cli/conversations"/*.db-wal; do
+            [ -e "$f" ] || continue
+            fm=$(stat -c %Y "$f")000
+            [ "$fm" -ge "$since" ] && [ "$fm" -gt "$newest" ] || continue
+            newest=$fm
+            sid=${f##*/}
+            sid=${sid%.db-wal}
+            sid=${sid%.db}
+          done
+        fi
         ;;
     esac
     { test -n "${sid:-}" && test "$sid" != null; } ||
@@ -344,13 +352,18 @@ if [ "$backend" = hc ]; then
       hc wait "$term" --timeout 60 >/dev/null || true
     fi
     # terminal.send has no readiness wait: while the agent is still starting
-    # hc refuses with "unavailable" and nothing is typed, so retrying is safe.
-    # Any other refusal may have typed the notice, so it is not retried.
+    # hc refuses with "unavailable" (or "status_mismatch" with --if idle) and
+    # nothing is typed, so retrying is safe. Any other refusal may have typed
+    # the notice, so it is not retried.
     hc_send_retry() {
-      local msg=$1 what=$2 attempt=0 out
-      until out=$(hc send "$term" "$msg" 2>&1); do
+      local msg=$1 what=$2 raw=${3:-no} attempt=0 out
+      local -a cmd=(hc send)
+      if [ "$raw" = yes ]; then
+        cmd=(env -u HC_TERMINAL_ID hc send --if idle)
+      fi
+      until out=$("${cmd[@]}" "$term" "$msg" 2>&1); do
         attempt=$((attempt + 1))
-        if ! grep -qE '"kind": *"unavailable"' <<<"$out" || [ "$attempt" -ge "${AGENT_FORK_SEND_ATTEMPTS:-12}" ]; then
+        if ! grep -qE '"kind": *"(unavailable|status_mismatch)"' <<<"$out" || [ "$attempt" -ge "${AGENT_FORK_SEND_ATTEMPTS:-12}" ]; then
           echo "ERROR: the fork is running in terminal $term but its $what was not delivered: $out" >&2
           echo "Do not start another fork; send the notice to $term once it is ready (hc read $term)." >&2
           exit 1
@@ -359,14 +372,39 @@ if [ "$backend" = hc ]; then
       done
     }
     if [ "$kind" = agy ]; then
+      # Wait until Antigravity reports idle; hc wait returns while status is
+      # still null during startup, and typing before the TUI is ready drops
+      # /fork. Unset HC_TERMINAL_ID so hc does not wrap slash commands in
+      # <hc from="...">, which agy would submit to the parent conversation.
+      deadline=$((SECONDS + ${AGENT_FORK_READY_TIMEOUT:-60}))
+      while true; do
+        term_json=$(hc get "$term" --json 2>/dev/null || true)
+        term_state=$(jq -r '.state // ""' <<<"$term_json" 2>/dev/null || true)
+        agent_state=$(jq -r '(.status | if type == "object" then .state else . end) // ""' <<<"$term_json" 2>/dev/null || true)
+        [ "$agent_state" = idle ] && break
+        if [ "$term_state" = finished ]; then
+          echo "ERROR: Antigravity exited before becoming ready in terminal $term" >&2
+          exit 1
+        fi
+        if hc read "$term" --lines 30 2>/dev/null | grep -qiE "trust this (folder|directory)"; then
+          hc keys "$term" down enter >/dev/null
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+          echo "ERROR: Antigravity did not become idle in terminal $term within ${AGENT_FORK_READY_TIMEOUT:-60}s" >&2
+          exit 1
+        fi
+        sleep "${AGENT_FORK_READY_POLL:-1}"
+      done
       # Antigravity resumes the original conversation via --conversation and
       # branches it locally with /fork before any rename or notice is sent.
-      hc_send_retry /fork "/fork command"
+      hc_send_retry /fork "/fork command" yes
       if [ -n "$title" ]; then
-        hc_send_retry "/rename $title" "title rename"
+        hc_send_retry "/rename $title" "title rename" yes
       fi
+      hc_send_retry "$(notice_for)" notice yes
+    else
+      hc_send_retry "$(notice_for)" notice
     fi
-    hc_send_retry "$(notice_for)" notice
   fi
   echo "Forked $label session $sid into a new terminal ($term) named $name, in $cwd."
   echo "The fork was told it is a fork and that the original continues in terminal $source_term."

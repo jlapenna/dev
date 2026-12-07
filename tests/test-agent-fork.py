@@ -63,7 +63,7 @@ def run(topology, inherited, missing=False, title=None, taken=None, kind=None,
         argv.extend(session_ids)
         result = subprocess.run(argv, env=env,
                                 input='Debug task\n', text=True, capture_output=True,
-                                timeout=5)
+                                timeout=30)
         if topology == 'exit':
             # The waiter is detached; give it time to finish against the mock.
             deadline = time.monotonic() + 5
@@ -174,6 +174,14 @@ if args[:1] == ['get']:
         state.write_text(str(n + 1))
         if n < int(os.environ.get('HC_WORKING_GETS', '0')):
             term = dict(term, status={'app': 'codex', 'state': 'working'})
+    # Model an agent still booting in t99: the first HC_BOOT_GETS reads report
+    # status=None before it settles to idle.
+    elif args[1] == 't99':
+        state = Path(os.environ['CALL_LOG'] + '.boot_gets')
+        n = int(state.read_text()) if state.exists() else 0
+        state.write_text(str(n + 1))
+        if n < int(os.environ.get('HC_BOOT_GETS', '0')):
+            term = dict(term, status=None)
     print(json.dumps(term))
 elif args[:1] == ['ls']:
     print(Path(os.environ['HC_LS_FIXTURE']).read_text())
@@ -197,13 +205,16 @@ elif args[:1] == ['connect']:
     assert set(result) <= set(api['schemas']['RunResult']), result
     print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': result}))
 elif args[:1] == ['send']:
+    with open(os.environ['CALL_LOG'], 'a') as f:
+        f.write('SEND_ENV ' + json.dumps({'caller': os.environ.get('HC_TERMINAL_ID')}) + '\\n')
     # HC_SEND_UNAVAILABLE refusals first, as real hc does while the agent starts.
     state = Path(os.environ['CALL_LOG'] + '.sends')
     n = int(state.read_text()) if state.exists() else 0
     state.write_text(str(n + 1))
     if n < int(os.environ.get('HC_SEND_UNAVAILABLE', '0')):
-        print(json.dumps({'error': {'kind': 'unavailable', 'message':
-                                    args[1] + ' is still starting: its output has not settled'}},
+        kind = os.environ.get('HC_SEND_ERROR_KIND', 'unavailable')
+        print(json.dumps({'error': {'kind': kind, 'message':
+                                    args[-2] + ' is still starting: its output has not settled'}},
                          separators=(',', ':')))
         sys.exit(1)
 elif args[:1] in [['wait'], ['keys'], ['read'], ['rm']]:
@@ -226,7 +237,10 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                                     {'name': fg_agent, 'pid': 0})}
         got = {'t1k': self_term if not exit_term else
                {'address': exit_term, 'cwd': '/repo',
-                'foreground': {'name': 'codex', 'pid': 0}}}
+                'foreground': {'name': 'codex', 'pid': 0}},
+               't99': {'address': 't99', 'state': 'live',
+                       'status': {'app': 'antigravity' if kind == 'agy' else kind,
+                                  'state': 'idle'}}}
         if exit_term:
             got[exit_term] = {'address': exit_term, 'agent': 'codex',
                               # hc reports status as {"app", "state", "msg"}.
@@ -245,6 +259,7 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                    AGENT_EXIT_DELAY='0', HOME=str(home or d),
                    HC_API_FIXTURE=str(Path(__file__).parent / 'fixtures' / 'hc-api.json'),
                    AGENT_FORK_SEND_RETRY_SECONDS='0', AGENT_EXIT_TIMEOUT='3',
+                   AGENT_FORK_READY_POLL='0', AGENT_FORK_READY_TIMEOUT='5',
                    HC_EXIT_TERM=exit_term or '')
         env.update(dict(extra_env))
         # A child started with this env models the agent process: /proc/<pid>/
@@ -259,7 +274,7 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
         argv = ['bash', str(SCRIPT), topology] + ([title] if title else [])
         try:
             result = subprocess.run(argv, env=env, input='Debug task\n',
-                                    text=True, capture_output=True, timeout=10)
+                                    text=True, capture_output=True, timeout=30)
         finally:
             if model:
                 model.terminate()
@@ -273,14 +288,16 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                     break
                 time.sleep(0.05)
             time.sleep(0.2)
-        calls, request = [], None
+        calls, request, send_envs = [], None, []
         if log.exists():
             for line in log.read_text().splitlines():
                 if line.startswith('REQ '):
                     request = json.loads(line[4:])
+                elif line.startswith('SEND_ENV '):
+                    send_envs.append(json.loads(line[9:]))
                 else:
                     calls.append(json.loads(line))
-        return result, calls, request
+        return result, calls, request, send_envs
 
 def codex_home(tmp, sid='sid-1', cwd='/repo', offset_ms=0):
     home = Path(tmp) / 'home'
@@ -296,7 +313,7 @@ def codex_home(tmp, sid='sid-1', cwd='/repo', offset_ms=0):
 
 with tempfile.TemporaryDirectory() as tmp:
     home = codex_home(tmp)
-    result, calls, req = run_hc(title='Investigate cache misses', home=home)
+    result, calls, req, _ = run_hc(title='Investigate cache misses', home=home)
     assert result.returncode == 0, result.stderr
     assert req is not None, calls
     p = req['params']
@@ -321,14 +338,14 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     home = codex_home(tmp)
-    result, calls, req = run_hc(home=home)
+    result, calls, req, _ = run_hc(home=home)
     assert result.returncode == 0, result.stderr
     assert req['params']['name'].startswith('fork-codex-'), req['params']['name']
     print('PASS: hc fork without a title keeps a placeholder name')
 
 with tempfile.TemporaryDirectory() as tmp:
     home = codex_home(tmp)
-    result, calls, req = run_hc(title='Inbox cold load', taken=('inbox-cold-load',), home=home)
+    result, calls, req, _ = run_hc(title='Inbox cold load', taken=('inbox-cold-load',), home=home)
     assert result.returncode == 0, result.stderr
     assert req['params']['name'] == 'inbox-cold-load-2', req['params']['name']
     print('PASS: a taken hc terminal name gets a numeric suffix')
@@ -336,19 +353,19 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp) / 'home'
     (home / '.codex' / 'sessions').mkdir(parents=True)
-    result, calls, req = run_hc(title='No session', home=home)
+    result, calls, req, _ = run_hc(title='No session', home=home)
     assert result.returncode != 0 and 'could not resolve' in result.stderr, result.stderr
     assert req is None
     print('PASS: hc fork refuses before spawning when the session id is unresolved')
 
-result, calls, req = run_hc(title='No agent', fg_agent=None,
+result, calls, req, _ = run_hc(title='No agent', fg_agent=None,
                             home=str(Path('/nonexistent')))
 assert result.returncode != 0 and 'no supported coding agent' in result.stderr, result.stderr
 print('PASS: hc fork refuses when the terminal foreground is not a coding agent')
 
 with tempfile.TemporaryDirectory() as tmp:
     home = codex_home(tmp)
-    result, calls, req = run_hc(title='Spaced  unicode 任务', home=home)
+    result, calls, req, _ = run_hc(title='Spaced  unicode 任务', home=home)
     assert result.returncode == 0, result.stderr
     assert req['params']['name'] == 'spaced-unicode', req['params']['name']
     print('PASS: hc fork slugifies spaced and unicode titles')
@@ -364,7 +381,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['sqlite3', str(db),
                     "insert into session values ('oc-sid-1', 't', %d)"
                     % (int(time.time() * 1000) - 30000)], check=True)
-    result, calls, req = run_hc(title='Opencode fork', fg_agent='opencode',
+    result, calls, req, _ = run_hc(title='Opencode fork', fg_agent='opencode',
                                 kind='opencode', home=home)
     assert result.returncode == 0, result.stderr
     assert req['params']['argv'][:3] == ['opencode', '--session', 'oc-sid-1'], req['params']['argv']
@@ -392,14 +409,14 @@ def opencode_fork(tmp, extra_env=()):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    result, calls, req = opencode_fork(tmp, [('HC_SEND_UNAVAILABLE', '2')])
+    result, calls, req, _ = opencode_fork(tmp, [('HC_SEND_UNAVAILABLE', '2')])
     assert result.returncode == 0, result.stderr
     sends = [c for c in calls if c[:1] == ['send']]
     assert len(sends) == 3 and all(c[1] == 't99' for c in sends), sends
     print('PASS: hc fork retries the OpenCode notice while hc reports the fork still starting')
 
 with tempfile.TemporaryDirectory() as tmp:
-    result, calls, req = opencode_fork(tmp, [('HC_SEND_UNAVAILABLE', '9'),
+    result, calls, req, _ = opencode_fork(tmp, [('HC_SEND_UNAVAILABLE', '9'),
                                              ('AGENT_FORK_SEND_ATTEMPTS', '3')])
     assert result.returncode != 0, result.stdout
     assert 'the fork is running in terminal t99' in result.stderr, result.stderr
@@ -411,23 +428,47 @@ with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp) / 'home'
     conv = home / '.gemini' / 'antigravity-cli' / 'conversations'
     conv.mkdir(parents=True)
-    db = conv / 'agy-sid-1.db'
-    db.write_bytes(b'')
-    result, calls, req = run_hc(topology='tab', title='Agy hc fork', fg_agent='agy',
-                                kind='agy', home=home,
-                                extra_env=[('HC_SEND_UNAVAILABLE', '1')])
+    # A newer concurrent conversation .db must not beat ANTIGRAVITY_CONVERSATION_ID.
+    (conv / 'other-concurrent-sid.db').write_bytes(b'')
+    result, calls, req, send_envs = run_hc(
+        topology='tab', title='Agy hc fork', fg_agent='agy',
+        kind='agy', home=home,
+        extra_env=[('ANTIGRAVITY_CONVERSATION_ID', 'agy-env-sid'),
+                   ('HC_BOOT_GETS', '2'),
+                   ('HC_SEND_UNAVAILABLE', '1'),
+                   ('HC_SEND_ERROR_KIND', 'status_mismatch')])
     assert result.returncode == 0, result.stderr
     assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
-                                     '--conversation', 'agy-sid-1'], req['params']['argv']
+                                     '--conversation', 'agy-env-sid'], req['params']['argv']
+    boot_gets = [c for c in calls if c[:2] == ['get', 't99']]
+    assert len(boot_gets) >= 3, boot_gets
     sends = [c for c in calls if c[:1] == ['send']]
-    assert len(sends) == 4 and all(c[1] == 't99' for c in sends), sends
-    assert sends[0][2] == '/fork' and sends[1][2] == '/fork', sends
-    assert sends[2][2] == '/rename Agy hc fork', sends
-    assert 'fork of Antigravity session agy-sid-1' in sends[3][2] and 'Debug task' in sends[3][2], sends
-    print('PASS: hc fork launches Antigravity without a positional task, forks, renames, then sends the notice')
+    assert len(sends) == 4 and all(c[1:4] == ['--if', 'idle', 't99'] for c in sends), sends
+    assert all(e['caller'] is None for e in send_envs), send_envs
+    assert sends[0][4] == '/fork' and sends[1][4] == '/fork', sends
+    assert sends[2][4] == '/rename Agy hc fork', sends
+    assert 'fork of Antigravity session agy-env-sid' in sends[3][4] and 'Debug task' in sends[3][4], sends
+    print('PASS: hc fork resolves ANTIGRAVITY_CONVERSATION_ID, waits for idle, and sends raw /fork, /rename, and notice')
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp) / 'home'
+    conv = home / '.gemini' / 'antigravity-cli' / 'conversations'
+    conv.mkdir(parents=True)
+    # Resumed conversation: .db is old, .db-wal is fresh.
+    old_db = conv / 'agy-wal-sid.db'
+    old_db.write_bytes(b'')
+    old_ts = time.time() - 86400
+    os.utime(old_db, (old_ts, old_ts))
+    (conv / 'agy-wal-sid.db-wal').write_bytes(b'')
+    result, calls, req, _ = run_hc(topology='pane', title='Agy wal fallback',
+                                   fg_agent='agy', kind='agy', home=home)
+    assert result.returncode == 0, result.stderr
+    assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
+                                     '--conversation', 'agy-wal-sid'], req['params']['argv']
+    print('PASS: hc fork falls back to Antigravity .db-wal when ANTIGRAVITY_CONVERSATION_ID is unset')
 
 # agent-fork exit runs mid-turn, so the first status read says working.
-result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle',
+result, calls, req, _ = run_hc('exit', exit_term='t99', exit_status='idle',
                            extra_env=[('HC_WORKING_GETS', '1')])
 assert result.returncode == 0, result.stderr
 get_wait = [c for c in calls if c[:1] == ['wait']]
@@ -438,14 +479,14 @@ assert ['send', 't99', '/exit'] in calls, calls
 assert ['rm', 't99'] not in calls  # hc kill/rm only when it exits on its own
 print('PASS: hc exit waits for the turn, then sends /exit')
 
-result, calls, req = run_hc('exit', exit_term='t99', exit_status='idle',
+result, calls, req, _ = run_hc('exit', exit_term='t99', exit_status='idle',
                            extra_env=[('HC_WORKING_GETS', '2')])
 assert result.returncode == 0, result.stderr
 assert ['send', 't99', '/exit'] in calls, calls
 assert len([c for c in calls if c[:1] == ['wait']]) >= 2, calls
 print('PASS: hc exit keeps waiting when hc wait returns early mid-turn')
 
-result, calls, req = run_hc('exit', exit_term='t99', exit_status='working')
+result, calls, req, _ = run_hc('exit', exit_term='t99', exit_status='working')
 assert result.returncode == 0, result.stderr
 assert ['send', 't99', '/exit'] not in calls, calls
 print('PASS: hc exit stands down when the session is busy again')
