@@ -224,7 +224,8 @@ else:
 '''
 
 def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
-           exit_term=None, exit_status=None, home=None, extra_env=()):
+           exit_term=None, exit_status=None, home=None, extra_env=(),
+           caller_labels=None):
     with tempfile.TemporaryDirectory(prefix='agent-fork-hc-') as d:
         d = Path(d)
         hc = d / 'hc'
@@ -234,7 +235,8 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                      'cwd': '/repo',
                      'created_ms': int(time.time() * 1000) - 60000,
                      'foreground': (None if fg_agent is None else
-                                    {'name': fg_agent, 'pid': 0})}
+                                    {'name': fg_agent, 'pid': 0}),
+                     'labels': caller_labels or {}}
         got = {'t1k': self_term if not exit_term else
                {'address': exit_term, 'cwd': '/repo',
                 'foreground': {'name': 'codex', 'pid': 0}},
@@ -335,6 +337,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not [c for c in calls if c[:1] == ['run']], calls
     assert not [c for c in calls if c[:1] == ['send']], calls  # argv already carries the task
     print('PASS: hc fork asks the core to run the agent fork command with the notice and the agent env')
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = codex_home(tmp)
+    labels = {'herdr.space': 'ovis-s1', 'herdr.tab': 'ovis-t1',
+              'ovis.workspace': 'agent tooling', 'herdr.seen': '0'}
+    result, calls, req, _ = run_hc(topology='pane', title='Split beside',
+                                   home=home, caller_labels=labels)
+    assert result.returncode == 0, result.stderr
+    assert req['params'].get('labels') == {
+        'herdr.space': 'ovis-s1', 'herdr.tab': 'ovis-t1',
+        'ovis.workspace': 'agent tooling'}, req['params']
+    result, calls, req, _ = run_hc(topology='tab', title='New tab',
+                                   home=home, caller_labels=labels)
+    assert result.returncode == 0, result.stderr
+    assert 'labels' not in req['params'], req['params']
+    print('PASS: hc pane fork copies space/tab labels to split in-tab while tab fork omits them')
 
 with tempfile.TemporaryDirectory() as tmp:
     home = codex_home(tmp)
