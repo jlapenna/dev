@@ -1,6 +1,6 @@
 ---
 name: fork-pane
-description: "Fork the current Claude Code, Codex, or OpenCode conversation into a new session in a herdr pane to the right. Use when the user asks to /fork-pane or $fork-pane, or to fork this conversation into a new pane. Only works when the calling agent is running inside a herdr terminal (Herdr pane or herdr-core terminal)."
+description: "Fork the current Antigravity, Claude Code, Codex, or OpenCode conversation into a new session in a herdr pane to the right. Use when the user asks to /fork-pane or $fork-pane, or to fork this conversation into a new pane. Only works when the calling agent is running inside a herdr terminal (Herdr pane or herdr-core terminal)."
 ---
 
 # fork-pane

@@ -1,6 +1,6 @@
 ---
 name: fork-tab
-description: "Fork the current Claude Code, Codex, or OpenCode conversation into a new session in a new herdr tab. Use when the user asks to /fork-tab or $fork-tab, or to fork this conversation into a new tab. Only works when the calling agent is running inside a herdr terminal (Herdr pane or herdr-core terminal)."
+description: "Fork the current Antigravity, Claude Code, Codex, or OpenCode conversation into a new session in a new herdr tab. Use when the user asks to /fork-tab or $fork-tab, or to fork this conversation into a new tab. Only works when the calling agent is running inside a herdr terminal (Herdr pane or herdr-core terminal)."
 ---
 
 # fork-tab
