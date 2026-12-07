@@ -324,6 +324,21 @@ if [ "$backend" = hc ]; then
     req=$(jq -c '.params.argv = $ARGS.positional' --args -- \
       "$bin" "${args[@]}" <<<"$req")
   fi
+  if [ "$where" = pane ]; then
+    # Copy the caller's space and tab labels so Ovis and Herdr place a pane
+    # fork beside the caller in the same tab (a tab fork omits labels and gets
+    # its own tab right after the caller via parent).
+    pane_labels=$(jq -c '
+      (.labels // {}) as $l |
+      if ($l["herdr.space"] // "") != "" and ($l["herdr.tab"] // "") != "" then
+        {"herdr.space": $l["herdr.space"], "herdr.tab": $l["herdr.tab"]}
+        + (if ($l["ovis.workspace"] // "") != "" then {"ovis.workspace": $l["ovis.workspace"]} else {} end)
+      else empty end
+    ' <<<"$me")
+    if [ -n "$pane_labels" ]; then
+      req=$(jq -c --argjson labels "$pane_labels" '.params.labels = $labels' <<<"$req")
+    fi
+  fi
   created=""
   for candidate in "$name" "$name-2" "$name-3"; do
     reply=$(printf '%s\n' "${req//'__NAME__'/"$candidate"}" |
