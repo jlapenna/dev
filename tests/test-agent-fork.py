@@ -185,6 +185,11 @@ if args[:1] == ['get']:
     print(json.dumps(term))
 elif args[:1] == ['ls']:
     print(Path(os.environ['HC_LS_FIXTURE']).read_text())
+elif args[:1] == ['read']:
+    if args[1] in os.environ['HC_MATCHING_TERMS'].split(','):
+        print('  ' + os.environ['CODEX_THREAD_ID'] + ' · Codex model')
+    else:
+        print('› visible conversation mentions ' + os.environ['CODEX_THREAD_ID'])
 elif args[:1] == ['connect']:
     req = json.loads(sys.stdin.read())
     with open(os.environ['CALL_LOG'], 'a') as f:
@@ -225,7 +230,7 @@ else:
 
 def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
            exit_term=None, exit_status=None, home=None, extra_env=(),
-           caller_labels=None):
+           caller_labels=None, thread_matches=None, resume_id=None):
     with tempfile.TemporaryDirectory(prefix='agent-fork-hc-') as d:
         d = Path(d)
         hc = d / 'hc'
@@ -237,6 +242,10 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                      'foreground': (None if fg_agent is None else
                                     {'name': fg_agent, 'pid': 0}),
                      'labels': caller_labels or {}}
+        if thread_matches is not None or resume_id:
+            self_term.pop('foreground')
+            self_term['status'] = {'app': 'codex', 'state': 'working'}
+            self_term['argv'] = ['codex', 'resume', resume_id or 'stale-thread']
         got = {'t1k': self_term if not exit_term else
                {'address': exit_term, 'cwd': '/repo',
                 'foreground': {'name': 'codex', 'pid': 0}},
@@ -251,6 +260,11 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                               'foreground': {'name': 'codex'}}
         ls = {'terminals': [{'address': 't1k', 'name': 'src'}] +
               [{'address': 'tx%d' % n, 'name': n_} for n, n_ in enumerate(taken)]}
+        if thread_matches is not None:
+            ls['terminals'] += [
+                {'address': address, 'name': address, 'agent': 'codex', 'state': 'live'}
+                for address in ('t1k', 't2k')
+            ]
         (d / 'get.json').write_text(json.dumps(got))
         (d / 'ls.json').write_text(json.dumps(ls))
         log = d / 'calls.jsonl'
@@ -267,7 +281,10 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
         # A child started with this env models the agent process: /proc/<pid>/
         # environ then holds exactly what the fork should inherit.
         model = None
-        if got['t1k']['foreground'] is not None:
+        if thread_matches is not None:
+            del env['HC_TERMINAL_ID']
+            env['HC_MATCHING_TERMS'] = ','.join(thread_matches)
+        if got['t1k'].get('foreground') is not None:
             model = subprocess.Popen(['sleep', '30'], env=env, close_fds=False)
             got['t1k']['foreground']['pid'] = model.pid
             if exit_term:
@@ -380,6 +397,28 @@ result, calls, req, _ = run_hc(title='No agent', fg_agent=None,
                             home=str(Path('/nonexistent')))
 assert result.returncode != 0 and 'no supported coding agent' in result.stderr, result.stderr
 print('PASS: hc fork refuses when the terminal foreground is not a coding agent')
+
+thread = '01a26b56-0c6f-7ab0-aa7a-9cdd2249b15e'
+result, calls, req, _ = run_hc(topology='tab', title='Resumed Codex', resume_id=thread)
+assert result.returncode == 0, result.stderr
+assert thread in req['params']['argv']
+print('PASS: hc uses status and the exact resume ID without a foreground record')
+
+for matching_terms in (('t1k',), (), ('t1k', 't2k')):
+    result, calls, req, _ = run_hc(
+        topology='tab', title='Codex app server', thread_matches=matching_terms,
+        extra_env=[('CODEX_THREAD_ID', thread)],
+    )
+    if len(matching_terms) == 1:
+        assert result.returncode == 0, result.stderr
+        assert req['params']['caller'] == 't1k'
+        assert thread in req['params']['argv']
+    else:
+        assert result.returncode != 0 and req is None, result
+        if matching_terms:
+            assert 'more than one' in result.stderr
+print('PASS: Codex app-server matches exactly one live terminal status line')
+
 
 with tempfile.TemporaryDirectory() as tmp:
     home = codex_home(tmp)

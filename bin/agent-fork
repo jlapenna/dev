@@ -43,8 +43,30 @@ esac
 # Backend: herdr-core (`hc`, sets HC_TERMINAL_ID) when present, else the older
 # Herdr multiplexer (sets HERDR_ENV=1). One live stack at a time; hc wins.
 backend=""
+caller_codex_session=""
 if [ -n "${HC_TERMINAL_ID:-}" ]; then backend=hc
 elif [ "${HERDR_ENV:-}" = 1 ]; then backend=herdr
+elif [ "$where" != exit ] &&
+  [[ "${CODEX_THREAD_ID:-}" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] &&
+  command -v hc >/dev/null; then
+  # A shared Codex app-server has the thread ID but no terminal environment.
+  # Match the status line, not a thread ID mentioned in conversation output.
+  matches=()
+  while IFS= read -r candidate; do
+    if hc read "$candidate" --lines 0 2>/dev/null | tail -n 3 |
+      awk -v id="$CODEX_THREAD_ID" '$1 == id && $2 == "·" { found = 1 } END { exit !found }'; then
+      matches+=("$candidate")
+    fi
+  done < <(hc ls --json 2>/dev/null |
+    jq -r '.terminals[] | select(.state == "live" and .agent == "codex") | .address')
+  if [ "${#matches[@]}" -eq 1 ]; then
+    HC_TERMINAL_ID=${matches[0]}
+    caller_codex_session=$CODEX_THREAD_ID
+    backend=hc
+  elif [ "${#matches[@]}" -gt 1 ]; then
+    echo "ERROR: Codex thread matches more than one Herdr terminal" >&2
+    exit 1
+  fi
 fi
 
 if [ "$where" = exit ]; then
@@ -104,7 +126,7 @@ FRESH_SLACK=5000
 case "$backend" in
   hc)
     me=$(hc get "$HC_TERMINAL_ID" --json)
-    fg=$(jq -r '.foreground.name // .foreground.argv[0] // empty' <<<"$me")
+    fg=$(jq -r '.foreground.name // .foreground.argv[0] // .status.app // empty' <<<"$me")
     fg=${fg##*/}
     case "$fg" in
       agy | antigravity) kind=agy ;;
@@ -117,7 +139,9 @@ case "$backend" in
         ;;
     esac
     cwd=$(jq -er '.cwd' <<<"$me")
-    fg_pid=$(jq -r '.foreground.pid // empty' <<<"$me")
+    fg_pid=$(jq -r --arg app "$fg" '
+      .foreground.pid // (if ((.argv[0] // "") | split("/") | last) == $app
+                          then .pid else null end) // empty' <<<"$me")
     term_created=$(jq -er '.created_ms' <<<"$me")
     since=$((term_created - FRESH_SLACK))
     sid=""
@@ -134,21 +158,31 @@ case "$backend" in
         fi
         ;;
       codex)
-        # Each codex rollout file names its session id and records its start
-        # time and cwd in the first line.
-        newest=0
-        while IFS= read -r f; do
-          meta=$(head -n 1 "$f" | jq -r 'select(.type == "session_meta") | .payload // {} | [.id // "", .cwd // ""] | @tsv' 2>/dev/null || true)
-          fsid=${meta%%$'\t'*}
-          fcwd=${meta#*$'\t'}
-          [ -n "$fsid" ] && [ "$fcwd" = "$cwd" ] || continue
-          fstart=$(date -d "${f#*rollout-}" +%s%N 2>/dev/null | cut -c1-13 || true)
-          fstart=${fstart%%[!0-9]*}
-          case "$fstart" in '' | *[!0-9]*) fstart=$(stat -c %Y "$f")000 ;; esac
-          [ "$fstart" -ge "$since" ] && [ "$fstart" -gt "$newest" ] || continue
-          newest=$fstart
-          sid=$fsid
-        done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -newermt "@$((since / 1000 - 3600))" 2>/dev/null)
+        sid=$caller_codex_session
+        if [ -z "$sid" ]; then
+          # A resumed session can predate this terminal. The exact resume ID
+          # in the launch argv takes precedence over guessing by time and cwd.
+          sid=$(jq -r '.argv // [] | index("resume") as $i |
+                         if $i == null then empty else .[$i + 1] // empty end' <<<"$me")
+          [[ "$sid" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || sid=""
+        fi
+        if [ -z "$sid" ]; then
+          # Each codex rollout file names its session id and records its start
+          # time and cwd in the first line.
+          newest=0
+          while IFS= read -r f; do
+            meta=$(head -n 1 "$f" | jq -r 'select(.type == "session_meta") | .payload // {} | [.id // "", .cwd // ""] | @tsv' 2>/dev/null || true)
+            fsid=${meta%%$'\t'*}
+            fcwd=${meta#*$'\t'}
+            [ -n "$fsid" ] && [ "$fcwd" = "$cwd" ] || continue
+            fstart=$(date -d "${f#*rollout-}" +%s%N 2>/dev/null | cut -c1-13 || true)
+            fstart=${fstart%%[!0-9]*}
+            case "$fstart" in '' | *[!0-9]*) fstart=$(stat -c %Y "$f")000 ;; esac
+            [ "$fstart" -ge "$since" ] && [ "$fstart" -gt "$newest" ] || continue
+            newest=$fstart
+            sid=$fsid
+          done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -newermt "@$((since / 1000 - 3600))" 2>/dev/null)
+        fi
         ;;
       claude)
         # Claude writes one transcript per session under a slug of the cwd;

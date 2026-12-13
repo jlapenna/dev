@@ -1,5 +1,5 @@
 {
-  "hc_version": "0.1.17",
+  "hc_version": "0.1.23",
   "methods": {
     "terminal.run": {
       "description": "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
@@ -8,6 +8,7 @@
         "caller",
         "cwd",
         "die_with_parent",
+        "display",
         "env",
         "keep",
         "labels",
@@ -19,6 +20,7 @@
         "outlive_parent",
         "parent",
         "rm",
+        "size",
         "timeout",
         "wait"
       ],
@@ -34,7 +36,7 @@
       ]
     },
     "terminal.send": {
-      "description": "Paste text and press Enter, once nobody has typed for ~3 s; keys a person presses meanwhile are held, then delivered. Refuses a blocked program unless `force`.",
+      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
       "params": [
         "caller",
         "force",
@@ -46,6 +48,7 @@
       ],
       "errors": [
         "blocked",
+        "cancelled",
         "config",
         "finished",
         "invalid_params",
