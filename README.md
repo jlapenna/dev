@@ -67,6 +67,13 @@ and Herdr, reads no conversation transcripts, rechecks session identity before
 updates, and leaves scheduling to the consuming environment. Its metadata
 producer key remains `homegit:session-title` for existing consumers.
 
+With a local herdr-core (`hc`), the helper also follows Codex's native terminal
+title for unnamed, standalone tabs in Ovis's Other terminals. Ovis otherwise
+uses the terminal address as a fixed tab name. The pane already shows the
+native title. The helper records its last automatic tab label alongside
+`ovis.tab`, yields to manual names, and clears its own label when Codex exits
+or the terminal joins a workspace. It never moves terminals or edits layouts.
+
 ## Development
 
 Development checks require Python 3, Bash, `jq`, `uv`, and the public
