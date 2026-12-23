@@ -74,6 +74,12 @@ native title. The helper records its last automatic tab label alongside
 `ovis.tab`, yields to manual names, and clears its own label when Codex exits
 or the terminal joins a workspace. It never moves terminals or edits layouts.
 
+Run `herdr-session-titles --watch core` for the herdr-core event stream, or
+`--watch herdr` for the classic default session. Each subscribes before applying
+the initial state, then blocks until changes arrive. Core heartbeats never
+trigger a scan. Restart a disconnected listener to get a fresh snapshot.
+With no arguments the command still performs one synchronization and exits.
+
 ## Development
 
 Development checks require Python 3, Bash, `jq`, `uv`, and the public
