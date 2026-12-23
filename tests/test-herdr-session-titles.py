@@ -10,7 +10,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
@@ -80,6 +80,56 @@ class TitlesTest(unittest.TestCase):
                     self.assertEqual(writes[0], ('pane', 'rename', 'w1:p1', 'Saved title'))
                     self.assertEqual(writes[1][:2], ('pane', 'report-metadata'))
                     self.assertIn('Saved title', writes[1])
+
+    def test_standalone_codex_tab_tracks_renames_and_releases_on_exit_or_move(self):
+        terminal = dict(address='t4', state='live', status={'app': 'codex'}, title='First task')
+        managed = {'ovis.tab': 'First task', titles.AUTO_TAB: 'First task'}
+        self.assertEqual(titles.tab_update(terminal), managed)
+        terminal['labels'] = managed
+        self.assertEqual(titles.tab_update(terminal), {})
+        terminal['title'] = 'Next task'
+        self.assertEqual(titles.tab_update(terminal),
+                         {'ovis.tab': 'Next task', titles.AUTO_TAB: 'Next task'})
+        for change in [dict(status=None), dict(status={'app': 'claude'}),
+                       dict(labels={**managed, 'herdr.space': 'workspace'})]:
+            self.assertEqual(titles.tab_update({**terminal, **change}),
+                             {'ovis.tab': '', titles.AUTO_TAB: ''})
+        terminal['labels'] = {**managed, 'ovis.tab': 'Manual'}
+        self.assertEqual(titles.tab_update(terminal), {titles.AUTO_TAB: ''})
+
+    def test_only_unnamed_standalone_codex_tabs_get_titles(self):
+        terminal = dict(state='live', status={'app': 'codex'}, title='New task')
+        for change in [dict(name='worker'), dict(labels={'ovis.tab': 'Manual'}),
+                       dict(labels={'herdr.tab': 'tab'}), dict(labels={'herdr.space': 's'}),
+                       dict(status={'app': 'claude'}), dict(status=None), dict(title='Codex'),
+                       dict(title='codex -- prompt'), dict(title='~/repo'), dict(title='')]:
+            with self.subTest(change=change):
+                self.assertEqual(titles.tab_update({**terminal, **change}), {})
+        terminal['title'] = 'a' * 79 + '🚀'
+        self.assertEqual(titles.tab_update(terminal)['ovis.tab'], 'a' * 79)
+
+    @patch.object(titles.shutil, 'which', return_value='/bin/hc')
+    def test_core_rechecks_before_writing_only_local_changed_tabs(self, _which):
+        first = dict(address='t1', state='live', status={'app': 'codex'}, title='Old')
+        second = {**first, 'address': 't2'}
+        remote = {**first, 'address': 'elsewhere/t3'}
+        with patch.object(titles, 'core_call', side_effect=[
+                {'value': None}, {'terminals': [first, second, remote]},
+                {**first, 'labels': {'ovis.tab': 'Manual'}}, {**second, 'title': 'New'}, {}
+        ]) as rpc:
+            titles.sync_core()
+        self.assertEqual(rpc.call_args_list, [
+            call('doc.get', name='herdr-app'), call('terminal.list'),
+            call('terminal.get', terminal='t1'), call('terminal.get', terminal='t2'),
+            call('terminal.label', terminal='t2',
+                 labels={'ovis.tab': 'New', titles.AUTO_TAB: 'New'})])
+
+    def test_core_is_optional_and_skips_app_layouts(self):
+        for installed in [None, '/bin/hc']:
+            with patch.object(titles.shutil, 'which', return_value=installed), \
+                    patch.object(titles, 'core_call', return_value={'value': {}}) as rpc:
+                titles.sync_core()
+                self.assertEqual(rpc.call_count, int(bool(installed)))
 
     def test_help_never_contacts_herdr_or_reads_sessions(self):
         with patch.object(sys, 'argv', [str(SCRIPT), '--help']), \

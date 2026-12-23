@@ -5,11 +5,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 
 SOURCE = "homegit:session-title"
+AUTO_TAB = "homegit.codex-tab"
 GENERIC_TITLES = {
     "agy",
     "antigravity",
@@ -77,6 +79,59 @@ def call(*args):
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
+def core_call(method, **params):
+    # terminal.list is local and includes titles and labels. The hc ls summary
+    # omits both and also connects to saved remote machines.
+    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    result = subprocess.run(["hc", "connect", "--json"], input=json.dumps(request) + "\n",
+                            capture_output=True, text=True, timeout=5, check=True)
+    reply = json.loads(result.stdout)
+    if "error" in reply:
+        raise ValueError(f"hc {method}: {reply['error']['message']}")
+    return reply["result"]
+
+
+def tab_update(terminal):
+    labels = terminal.get("labels") or {}
+    previous = labels.get(AUTO_TAB, "")
+    if labels.get("ovis.tab", "") != previous:
+        # A person named this tab. Relinquish it even if they later choose
+        # the same text as an earlier automatic title.
+        return {AUTO_TAB: ""} if previous else {}
+
+    # Only Other terminals use an address as a fixed tab name. Workspace
+    # tabs can contain splits and already follow the active pane in Ovis.
+    title = ""
+    if (terminal.get("state") == "live" and not terminal.get("name")
+            and not any(labels.get(key) for key in ("herdr.space", "herdr.tab", "where"))
+            and (terminal.get("status") or {}).get("app") == "codex"):
+        title = clean(terminal.get("title"))
+        if title.lower() in GENERIC_TITLES or title.startswith(("codex ", "/", "~/")):
+            title = ""
+        # Ovis limits names to 80 UTF-16 code units. Drop a split surrogate.
+        title = title.encode("utf-16-le")[:160].decode("utf-16-le", "ignore").rstrip()
+    if title == previous:
+        return {}
+    return {"ovis.tab": title, AUTO_TAB: title}
+
+
+def sync_core():
+    if not shutil.which("hc"):
+        return
+    if core_call("doc.get", name="herdr-app")["value"] is not None:
+        return  # The native Herdr app owns this layout.
+    for terminal in core_call("terminal.list")["terminals"]:
+        address = terminal["address"]
+        if "/" in address or not tab_update(terminal):
+            continue
+        # Resolve from fresh metadata so a rename, move or occupant change
+        # between the listing and the write cannot publish the old title.
+        current = core_call("terminal.get", terminal=address)
+        update = tab_update(current)
+        if current["address"] == address and current["state"] == "live" and update:
+            core_call("terminal.label", terminal=address, labels=update)
+
+
 def sync():
     agents = call("agent", "list")["result"]["agents"]
     titles = saved_titles(agents, Path.home())
@@ -103,8 +158,11 @@ def sync():
 
 if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
-    try:
-        sync()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        print(f"herdr-session-titles: {error}", file=sys.stderr)
-        sys.exit(1)
+    failed = False
+    for publish in (sync, sync_core):
+        try:
+            publish()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print(f"herdr-session-titles: {error}", file=sys.stderr)
+            failed = True
+    sys.exit(int(failed))
