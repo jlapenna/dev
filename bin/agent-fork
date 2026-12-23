@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fork the calling Antigravity, Claude Code, Codex or OpenCode session into a
+# Fork the calling Antigravity, Claude Code, Codex, OpenCode or Pi session into a
 # new pane (Herdr) or terminal (herdr-core), or close the calling one.
 # Backs each agent's fork-pane and fork-tab entry points.
 #
@@ -71,10 +71,23 @@ elif [ "$where" != exit ] &&
   fi
 fi
 
+# Pi can appear as the Node interpreter with its launcher in argv[1].
+hc_agent() {
+  jq -r '
+    (try .status.app catch null) as $app |
+    ((.foreground.name // .foreground.argv[0] // $app // "") | split("/") | last) as $fg |
+    if ($fg == "node" or $fg == "nodejs") and
+       ($app == "pi" or ((.foreground.argv[1] // "") | split("/") | last) == "pi")
+    then "pi" else $fg // "" end'
+}
+
 if [ "$where" = exit ]; then
   test -n "$backend" || { echo "ERROR: not running inside a herdr terminal" >&2; exit 1; }
+  quit=/exit
   if [ "$backend" = hc ]; then
-    self=$(hc get "$HC_TERMINAL_ID" --json | jq -er '.address')
+    me=$(hc get "$HC_TERMINAL_ID" --json)
+    self=$(jq -er '.address' <<<"$me")
+    [ "$(hc_agent <<<"$me")" != pi ] || quit=/quit
     # Detached so it outlives this tool call. It waits for the turn (and its
     # final report) to finish, and stands down if the session is busy again.
     # `hc wait` on one's own terminal also returns at once for unseen news or
@@ -92,12 +105,18 @@ if [ "$where" = exit ]; then
       done
       sleep "$delay"
       settled || exit
-      hc send "$term" /exit >/dev/null
-    ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" "${AGENT_EXIT_TIMEOUT:-1800}" </dev/null >/dev/null 2>&1
+      if [ "$4" = /quit ]; then
+        env -u HC_TERMINAL_ID hc send "$term" /quit >/dev/null
+      else
+        hc send "$term" /exit >/dev/null
+      fi
+    ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" "${AGENT_EXIT_TIMEOUT:-1800}" "$quit" </dev/null >/dev/null 2>&1
     echo "This session exits and terminal $self closes once the current turn ends."
     exit 0
   fi
-  self=$(herdr pane get "$HERDR_PANE_ID" | jq -er '.result.pane.pane_id')
+  caller=$(herdr pane get "$HERDR_PANE_ID")
+  self=$(jq -er '.result.pane.pane_id' <<<"$caller")
+  [ "$(jq -r '.result.pane | .agent // .agent_session.agent' <<<"$caller")" != pi ] || quit=/quit
   # Detached so it outlives this tool call. It waits for the turn (and its
   # final report) to finish, and stands down if the session is busy again.
   # shellcheck disable=SC2016
@@ -106,10 +125,10 @@ if [ "$where" = exit ]; then
     herdr agent wait "$pane" --until idle --until done --timeout 1800000 >/dev/null || exit
     sleep "$delay"
     case $(herdr pane get "$pane" | jq -r ".result.pane.agent_status") in idle | done) ;; *) exit ;; esac
-    herdr agent prompt "$pane" /exit >/dev/null
+    herdr agent prompt "$pane" "$3" >/dev/null
     sleep "$delay"
     herdr pane close "$pane" >/dev/null
-  ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" </dev/null >/dev/null 2>&1
+  ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" "$quit" </dev/null >/dev/null 2>&1
   echo "This session exits and pane $self closes once the current turn ends."
   exit 0
 fi
@@ -125,16 +144,30 @@ task=""
 # session this fresh belongs to this terminal.
 FRESH_SLACK=5000
 
+# Pi sets both fields on each shell tool call, even after a session switch.
+# A directory may have several active sessions, so never guess by recency.
+pi_session_id() {
+  if [[ "${PI_SESSION_FILE:-}" != /* || ! -f "$PI_SESSION_FILE" || ! -r "$PI_SESSION_FILE" || -z "${PI_SESSION_ID:-}" ]]; then
+    echo "ERROR: Pi forks need a saved session. Run from Pi's shell tool with PI_SESSION_FILE and PI_SESSION_ID." >&2
+    return 1
+  fi
+  if ! head -n 1 "$PI_SESSION_FILE" | jq -e --arg id "$PI_SESSION_ID" '.type == "session" and .id == $id' >/dev/null; then
+    echo "ERROR: Pi session file header does not match PI_SESSION_ID" >&2
+    return 1
+  fi
+  printf '%s\n' "$PI_SESSION_ID"
+}
+
 case "$backend" in
   hc)
     me=$(hc get "$HC_TERMINAL_ID" --json)
-    fg=$(jq -r '.foreground.name // .foreground.argv[0] // .status.app // empty' <<<"$me")
-    fg=${fg##*/}
+    fg=$(hc_agent <<<"$me")
     case "$fg" in
       agy | antigravity) kind=agy ;;
       claude) kind=claude ;;
       codex) kind=codex ;;
       opencode) kind=opencode ;;
+      pi) kind=pi ;;
       *)
         echo "ERROR: no supported coding agent detected in terminal $HC_TERMINAL_ID (foreground is '${fg:-nothing}')" >&2
         exit 1
@@ -148,6 +181,7 @@ case "$backend" in
     since=$((term_created - FRESH_SLACK))
     sid=""
     case "$kind" in
+      pi) sid=$(pi_session_id) ;;
       opencode)
         # opencode records sessions in one SQLite database; the newest one
         # created after this terminal started is this session.
@@ -234,6 +268,7 @@ case "$backend" in
     caller=$(herdr pane get "$HERDR_PANE_ID")
     kind=$(jq -r '.result.pane | .agent // .agent_session.agent // empty' <<<"$caller")
     sid=$(jq -r '.result.pane.agent_session.value // empty' <<<"$caller")
+    if [ "$kind" = pi ]; then sid=$(pi_session_id); fi
     source_pane=$(jq -er '.result.pane.pane_id' <<<"$caller")
     workspace=$(jq -er '.result.pane.workspace_id' <<<"$caller")
     { test -n "${sid:-}" && test "$sid" != null; } ||
@@ -249,8 +284,7 @@ if [ -n "$fork_sid" ] && { [ "$kind" != opencode ] || [ "$sid" != "$parent_sid" 
   exit 1
 fi
 
-# Nobody answers permission prompts in a background pane, so every fork skips
-# them; otherwise it blocks on its first tool call.
+# Use unattended flags where supported. Pi runs tools without a permission flag.
 case "$kind" in
   agy)
     label=Antigravity
@@ -273,6 +307,19 @@ case "$kind" in
     extra=""
     task_arg=yes
     ;;
+  pi)
+    label=Pi
+    bin=pi
+    args=(--fork "$PI_SESSION_FILE")
+    [ -z "$title" ] || args+=(--name "$title")
+    if [ -n "${PI_MODEL:-}" ]; then
+      [ -z "${PI_PROVIDER:-}" ] || args+=(--provider "$PI_PROVIDER")
+      args+=(--model "$PI_MODEL")
+    fi
+    [ -z "${PI_REASONING_LEVEL:-}" ] || args+=(--thinking "$PI_REASONING_LEVEL")
+    extra=""
+    task_arg=yes
+    ;;
   opencode)
     label=OpenCode
     bin=opencode
@@ -285,7 +332,7 @@ case "$kind" in
     task_arg=no  # opencode takes no positional task; its notice goes in with `hc send`
     ;;
   *)
-    echo "ERROR: unsupported agent kind '${kind:-unknown}' (agy, claude, codex or opencode)" >&2
+    echo "ERROR: unsupported agent kind '${kind:-unknown}' (agy, claude, codex, opencode or pi)" >&2
     exit 1
     ;;
 esac
@@ -319,6 +366,8 @@ You are a fork of $label session $sid, created with fork-$where. Everything in y
 $(
   if [ -n "$title" ]; then
     printf '%s\n' "- Your session title is \"$title\"."
+  elif [ "$kind" = pi ]; then
+    printf '%s\n' '- Use the Pi /name command to title this fork once you have a task.'
   elif [ "$backend" = hc ]; then
     printf '%s\n' "- Your terminal is named \"${name}\" for your task. Tell the user; herdr-core terminals carry no separate session title."
   else
@@ -349,7 +398,7 @@ if [ "$backend" = hc ]; then
         outlive_parent: true,
         env: (reduce split("\u0000")[] as $kv ({};
           if $kv == "" then .
-          elif ($kv | startswith("HC_")) then .
+          elif ($kv | startswith("HC_") or startswith("PI_SESSION_ID=") or startswith("PI_SESSION_FILE=")) then .
           else . + {($kv | split("=") | first): ($kv | sub("^[^=]*="; ""))}
           end))
       }}' < "$env_in")
@@ -498,7 +547,7 @@ fi
 
 # A fork starts with its parent's title. Antigravity, Claude, Codex and OpenCode
 # apply /rename as a local command, without starting a model turn.
-if [ -n "$title" ]; then
+if [ -n "$title" ] && [ "$kind" != pi ]; then
   herdr agent prompt "$name" "/rename $title" >/dev/null || fail "setting the fork's title failed"
 fi
 
