@@ -186,10 +186,22 @@ if args[:1] == ['get']:
 elif args[:1] == ['ls']:
     print(Path(os.environ['HC_LS_FIXTURE']).read_text())
 elif args[:1] == ['read']:
-    if args[1] in os.environ['HC_MATCHING_TERMS'].split(','):
-        print('  ' + os.environ['CODEX_THREAD_ID'] + ' · Codex model')
+    thread = os.environ['CODEX_THREAD_ID']
+    if args[1] not in os.environ['HC_MATCHING_TERMS'].split(','):
+        print('  ' + thread + ' · quoted in conversation')
+        print()
+        print('› visible conversation mentions ' + thread)
+        print()
+        print('  11111111-1111-1111-1111-111111111111 · Codex model')
+    elif os.environ.get('HC_NARROW'):
+        print('› Ask anything')
+        print()
+        print('  ' + thread + ' · Codex')
+        print('  model high · main · ~/repo · Investigate')
+        print('  cache misses · Main [default]')
+        print('  ← for agents             ⚠ 1 warning')
     else:
-        print('› visible conversation mentions ' + os.environ['CODEX_THREAD_ID'])
+        print('  ' + thread + ' · Codex model')
 elif args[:1] == ['connect']:
     req = json.loads(sys.stdin.read())
     with open(os.environ['CALL_LOG'], 'a') as f:
@@ -404,10 +416,10 @@ assert result.returncode == 0, result.stderr
 assert thread in req['params']['argv']
 print('PASS: hc uses status and the exact resume ID without a foreground record')
 
-for matching_terms in (('t1k',), (), ('t1k', 't2k')):
+for matching_terms, narrow in [(('t1k',), ''), (('t1k',), '1'), ((), ''), (('t1k', 't2k'), '1')]:
     result, calls, req, _ = run_hc(
         topology='tab', title='Codex app server', thread_matches=matching_terms,
-        extra_env=[('CODEX_THREAD_ID', thread)],
+        extra_env=[('CODEX_THREAD_ID', thread), ('HC_NARROW', narrow)],
     )
     if len(matching_terms) == 1:
         assert result.returncode == 0, result.stderr

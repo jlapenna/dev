@@ -50,11 +50,13 @@ elif [ "$where" != exit ] &&
   [[ "${CODEX_THREAD_ID:-}" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] &&
   command -v hc >/dev/null; then
   # A shared Codex app-server has the thread ID but no terminal environment.
-  # Match the status line, not a thread ID mentioned in conversation output.
+  # Codex separates the footer from the composer with a blank line. Its
+  # status can wrap across several rows in a narrow tab. Check only the
+  # first fields of the final paragraph so quoted IDs above it are ignored.
   matches=()
   while IFS= read -r candidate; do
-    if hc read "$candidate" --lines 0 2>/dev/null | tail -n 3 |
-      awk -v id="$CODEX_THREAD_ID" '$1 == id && $2 == "·" { found = 1 } END { exit !found }'; then
+    if hc read "$candidate" --lines 0 2>/dev/null |
+      awk -v RS='' -v id="$CODEX_THREAD_ID" 'END { exit !($1 == id && $2 == "·") }'; then
       matches+=("$candidate")
     fi
   done < <(hc ls --json 2>/dev/null |
