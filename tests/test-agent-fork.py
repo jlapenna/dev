@@ -31,7 +31,7 @@ elif args[:2] not in [['agent', 'start'], ['agent', 'prompt'], ['agent', 'wait']
 '''
 
 def run(topology, inherited, missing=False, title=None, taken=None, kind=None,
-        status=None, session_ids=()):
+        status=None, session_ids=(), extra_env=()):
     with tempfile.TemporaryDirectory(prefix='agent-fork-fixture-') as d:
         d = Path(d)
         mock = d / 'herdr'
@@ -59,6 +59,7 @@ def run(topology, inherited, missing=False, title=None, taken=None, kind=None,
                    HERDR_WORKSPACE_ID=inherited.split(':')[0],
                    PANE_FIXTURE=str(fixture), CALL_LOG=str(log),
                    AGENT_EXIT_DELAY='0')
+        env.update(extra_env)
         argv = ['bash', str(SCRIPT), topology] + ([title] if title is not None else [])
         argv.extend(session_ids)
         result = subprocess.run(argv, env=env,
@@ -254,13 +255,15 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                      'foreground': (None if fg_agent is None else
                                     {'name': fg_agent, 'pid': 0}),
                      'labels': caller_labels or {}}
+        if fg_agent == 'node' and kind == 'pi':
+            self_term['foreground']['argv'] = ['node', '/usr/local/bin/pi']
         if thread_matches is not None or resume_id:
             self_term.pop('foreground')
             self_term['status'] = {'app': 'codex', 'state': 'working'}
             self_term['argv'] = ['codex', 'resume', resume_id or 'stale-thread']
         got = {'t1k': self_term if not exit_term else
                {'address': exit_term, 'cwd': '/repo',
-                'foreground': {'name': 'codex', 'pid': 0}},
+                'foreground': {'name': fg_agent, 'pid': 0}},
                't99': {'address': 't99', 'state': 'live',
                        'status': {'app': 'antigravity' if kind == 'agy' else kind,
                                   'state': 'idle'}}}
@@ -289,6 +292,10 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                    AGENT_FORK_SEND_RETRY_SECONDS='0', AGENT_EXIT_TIMEOUT='3',
                    AGENT_FORK_READY_POLL='0', AGENT_FORK_READY_TIMEOUT='5',
                    HC_EXIT_TERM=exit_term or '')
+        # Two early returns from hc wait already cost two full seconds of
+        # sleep. Leave room for mock process startup on a loaded host.
+        if exit_status == 'idle':
+            env['AGENT_EXIT_TIMEOUT'] = '12'
         env.update(dict(extra_env))
         # A child started with this env models the agent process: /proc/<pid>/
         # environ then holds exactly what the fork should inherit.
@@ -312,10 +319,10 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
         if topology == 'exit':
             # The watcher polls until the turn settles (or AGENT_EXIT_TIMEOUT
             # passes when it never does), so wait for its /exit or its timeout.
-            deadline = time.monotonic() + 6
+            deadline = time.monotonic() + int(env['AGENT_EXIT_TIMEOUT']) + 3
             while time.monotonic() < deadline:
                 text = log.read_text() if log.exists() else ''
-                if '"/exit"' in text:
+                if '"/exit"' in text or '"/quit"' in text:
                     break
                 time.sleep(0.05)
             time.sleep(0.2)
@@ -535,6 +542,70 @@ with tempfile.TemporaryDirectory() as tmp:
     assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
                                      '--conversation', 'agy-wal-sid'], req['params']['argv']
     print('PASS: hc fork falls back to Antigravity .db-wal when ANTIGRAVITY_CONVERSATION_ID is unset')
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp)
+    project = home / '.claude/projects/-repo'
+    project.mkdir(parents=True)
+    (project / 'claude-parent.jsonl').touch()
+    result, calls, req, _ = run_hc('tab', 'Claude review', kind='claude',
+                                    fg_agent='claude', home=home)
+    assert result.returncode == 0, result.stderr
+    argv = req['params']['argv']
+    assert argv[:-1] == ['claude', '--dangerously-skip-permissions', '--resume',
+                         'claude-parent', '--fork-session'], argv
+    assert 'fork of Claude session claude-parent' in argv[-1] and 'Debug task' in argv[-1]
+    assert not any(c[0] == 'send' for c in calls), calls
+    print('PASS: Claude resumes the parent as a fork and receives a single task')
+
+with tempfile.TemporaryDirectory() as tmp:
+    session = Path(tmp) / 'original session.jsonl'
+    header = {'type': 'session', 'id': 'parent-session', 'cwd': '/repo'}
+    session.write_text(json.dumps(header) + '\n{"type":"message"}\n')
+    env = dict(PI_SESSION_FILE=str(session), PI_SESSION_ID=header['id'],
+               PI_PROVIDER='local', PI_MODEL='model-a', PI_REASONING_LEVEL='high')
+    args = ['--fork', str(session), '--name', 'Review changes', '--provider', 'local',
+            '--model', 'model-a', '--thinking', 'high']
+    for topology, fg in [('tab', 'pi'), ('pane', 'node')]:
+        result, calls, req, _ = run_hc(topology, 'Review changes', kind='pi',
+                                        fg_agent=fg, extra_env=env)
+        assert result.returncode == 0, result.stderr
+        argv = req['params']['argv']
+        assert argv[:-1] == ['pi', *args], argv
+        assert not {'PI_SESSION_ID', 'PI_SESSION_FILE'} & req['params']['env'].keys()
+        assert 'fork of Pi session parent-session' in argv[-1]
+        assert argv[-1].count('Debug task') == 1
+        assert not any(c[0] == 'send' for c in calls), calls
+    result, calls = run('tab', 'wA:p15', title='Review changes', kind='pi',
+                        missing=True, extra_env=env)
+    assert result.returncode == 0, result.stderr
+    start = next(c for c in calls if c[:2] == ['agent', 'start'])
+    assert start[start.index('--kind')+1] == 'pi'
+    assert start[start.index('--')+1:] == args, start
+    prompts = [c[-1] for c in calls if c[:2] == ['agent', 'prompt']]
+    assert len(prompts) == 1 and 'Debug task' in prompts[0], prompts
+    print('PASS: Pi forks the exact file, names the child and sends one task on both backends')
+
+    result, calls, req, _ = run_hc('tab', kind='pi', fg_agent='pi', extra_env={
+        'PI_SESSION_FILE': str(session), 'PI_SESSION_ID': header['id']})
+    assert result.returncode == 0, result.stderr
+    assert req['params']['argv'][:-1] == ['pi', '--fork', str(session)]
+    for invalid in [dict(PI_SESSION_ID='ephemeral'), dict(env, PI_SESSION_ID='wrong'),
+                    dict(env, PI_SESSION_FILE=str(session) + '.missing')]:
+        result, calls, req, _ = run_hc('tab', kind='pi', fg_agent='pi', extra_env=invalid)
+        assert result.returncode != 0 and 'Pi' in result.stderr and req is None, result
+    session.write_text('{"type":"message","id":"parent-session"}\n')
+    result, calls = run('pane', 'wA:p15', kind='pi', extra_env=env)
+    assert result.returncode != 0 and len(calls) == 1, calls
+    print('PASS: Pi refuses missing, ephemeral and mismatched sessions before creation')
+
+result, calls = run('exit', 'wE:p7', kind='pi', status='idle')
+assert result.returncode == 0 and ['agent', 'prompt', 'wE:p7', '/quit'] in calls, calls
+result, calls, _, sends = run_hc('exit', kind='pi', fg_agent='pi', exit_term='t99',
+                                exit_status='idle')
+assert result.returncode == 0 and ['send', 't99', '/quit'] in calls, calls
+assert sends == [{'caller': None}], sends
+print('PASS: Pi exit uses the native /quit command')
 
 # agent-fork exit runs mid-turn, so the first status read says working.
 result, calls, req, _ = run_hc('exit', exit_term='t99', exit_status='idle',
