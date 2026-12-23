@@ -2,6 +2,7 @@
 """Protect the saved-title-to-Herdr contract without changing real sessions."""
 
 import importlib.machinery
+import io
 import importlib.util
 import json
 import os
@@ -130,6 +131,50 @@ class TitlesTest(unittest.TestCase):
                     patch.object(titles, 'core_call', return_value={'value': {}}) as rpc:
                 titles.sync_core()
                 self.assertEqual(rpc.call_count, int(bool(installed)))
+
+    def test_core_events_skip_idle_echoes_and_replayed_changes(self):
+        terminal = dict(address='t1', state='live', status={'app': 'codex'}, title='One',
+                        labels={'ovis.tab': 'One', titles.AUTO_TAB: 'One'})
+
+        def event(seq, kind, data, **extra):
+            return dict(method='event', params=dict(seq=seq, terminal='t1',
+                                                    type=kind, data=data, **extra))
+
+        messages = [
+            dict(terminals=[terminal], seq=1),
+            dict(method='heartbeat', params={}),
+            event(2, 'status', {'status': {'app': 'codex', 'state': 'working'}}),
+            event(3, 'title', {'title': 'Remote'}, machine='remote'),
+            event(4, 'title', {'title': 'Two'}),
+            event(5, 'labels', {'labels': {'ovis.tab': 'Two', titles.AUTO_TAB: 'Two'}}),
+            dict(method='missed', params=dict(terminals=[terminal], seq=9)),
+            event(8, 'title', {'title': 'Stale'}),
+            event(10, 'status', {'status': None}),
+            event(11, 'removed', {}),
+            event(12, 'title', {'title': 'Closed'}),
+        ]
+        with patch.object(titles, 'core_call', return_value={'value': None}) as rpc, \
+                patch.object(titles, 'update_core_tab') as update, \
+                patch.object(titles.shutil, 'which', return_value='hc'):
+            titles.core_events(map(json.dumps, messages))
+        self.assertEqual(update.call_args_list, [call('t1'), call('t1')])
+        self.assertEqual(rpc.call_args_list, [call('doc.get', name='herdr-app')] * 4)
+
+    def test_classic_subscribes_before_sync_and_skips_unchanged_metadata(self):
+        pane = dict(agent('codex', 'id'), label='Current', title='Current')
+        events = [{'result': {'type': 'subscription_started'}},
+                  {'data': {'type': 'pane_updated', 'pane': pane}}]
+        with patch.object(titles.socket, 'socket') as sock, \
+                patch.object(titles, 'call') as cli, \
+                patch.object(titles, 'saved_titles', return_value={('codex', 'id'): 'Current'}):
+            client = sock.return_value.__enter__.return_value
+            client.makefile.return_value = io.StringIO(''.join(json.dumps(e) + '\n' for e in events))
+            cli.side_effect = [{'result': {'agents': []}}, {'result': {'pane': pane}}]
+            with self.assertRaises(ConnectionError):
+                titles.watch_herdr()
+            request = json.loads(client.sendall.call_args.args[0])
+            self.assertEqual(request['method'], 'events.subscribe')
+            self.assertEqual(cli.call_args_list, [call('agent', 'list'), call('pane', 'get', 'w1:p1')])
 
     def test_help_never_contacts_herdr_or_reads_sessions(self):
         with patch.object(sys, 'argv', [str(SCRIPT), '--help']), \

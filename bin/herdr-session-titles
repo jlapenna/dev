@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -86,6 +87,8 @@ def core_call(method, **params):
     result = subprocess.run(["hc", "connect", "--json"], input=json.dumps(request) + "\n",
                             capture_output=True, text=True, timeout=5, check=True)
     reply = json.loads(result.stdout)
+    if reply.get("error", {}).get("message") == "not_found" and "terminal" in params:
+        return None  # Closed between its event and the read or write.
     if "error" in reply:
         raise ValueError(f"hc {method}: {reply['error']['message']}")
     return reply["result"]
@@ -115,25 +118,82 @@ def tab_update(terminal):
     return {"ovis.tab": title, AUTO_TAB: title}
 
 
-def sync_core():
+def update_core_tab(address):
+    # Recheck ownership and the latest title, including on delayed events.
+    current = core_call("terminal.get", terminal=address)
+    if current is None:
+        return
+    update = tab_update(current)
+    if current["address"] == address and current["state"] == "live" and update:
+        core_call("terminal.label", terminal=address, labels=update)
+
+
+def sync_core(terminals=None):
     if not shutil.which("hc"):
         return
     if core_call("doc.get", name="herdr-app")["value"] is not None:
         return  # The native Herdr app owns this layout.
-    for terminal in core_call("terminal.list")["terminals"]:
+    if terminals is None:
+        terminals = core_call("terminal.list")["terminals"]
+    for terminal in terminals:
         address = terminal["address"]
-        if "/" in address or not tab_update(terminal):
+        if "/" not in address and tab_update(terminal):
+            update_core_tab(address)
+
+
+def core_events(lines):
+    # hc emits the starting snapshot directly. A missed notification carries
+    # replacement state. Ignore events already covered by that snapshot.
+    known = {}
+    through = -1
+    for line in lines:
+        message = json.loads(line)
+        event = message.get("params", message)
+        if "terminals" in event:
+            known = {t["address"]: t for t in event["terminals"] if "/" not in t["address"]}
+            sync_core(known.values())
+            through = event["seq"]
             continue
-        # Resolve from fresh metadata so a rename, move or occupant change
-        # between the listing and the write cannot publish the old title.
-        current = core_call("terminal.get", terminal=address)
-        update = tab_update(current)
-        if current["address"] == address and current["state"] == "live" and update:
-            core_call("terminal.label", terminal=address, labels=update)
+        if message.get("method") == "missed":
+            # Reconnect if this version signals a gap without the new state.
+            raise ConnectionError("hc missed events")
+        if message.get("method") != "event" or event["seq"] <= through:
+            continue
+        address = event.get("terminal")
+        if not address or "/" in address or event.get("machine"):
+            continue
+        kind = event["type"]
+        data = event.get("data") or {}
+        if kind in {"finished", "lost", "removed"}:
+            known.pop(address, None)
+            continue
+        if kind in {"created", "restarted"}:
+            known[address] = data
+        elif kind in {"title", "labels", "status"} and address in known:
+            known[address][kind] = data.get(kind)
+        else:
+            continue
+        # No RPC for our label echo, another agent's activity, or a status
+        # transition that leaves the title alone. Only current facts may write.
+        if not tab_update(known[address]):
+            continue
+        if core_call("doc.get", name="herdr-app")["value"] is None:
+            update_core_tab(address)
 
 
-def sync():
-    agents = call("agent", "list")["result"]["agents"]
+def watch_core():
+    with subprocess.Popen(["hc", "events", "--json"], stdout=subprocess.PIPE,
+                          text=True) as process:
+        try:
+            core_events(process.stdout)
+        finally:
+            process.terminate()
+    raise ConnectionError("hc events disconnected")
+
+
+def sync(agents=None):
+    if agents is None:
+        agents = call("agent", "list")["result"]["agents"]
     titles = saved_titles(agents, Path.home())
     for agent in agents:
         session = agent.get("agent_session") or {}
@@ -149,17 +209,47 @@ def sync():
             continue
         # The sidebar's `pane` token uses the native label, not reported title
         # metadata. Leave tab naming to herdr-automatic-rename: renaming a tab
-        # here would opt it out of that plugin on every timer tick.
+        # here would opt it out of that plugin.
         if current.get("label") != title:
             call("pane", "rename", agent["pane_id"], title)
-        call("pane", "report-metadata", agent["pane_id"], "--source", SOURCE,
-             "--agent", kind, "--title", title, "--ttl-ms", "45000")
+        # Herdr removes agent-scoped metadata on exit. A TTL would require
+        # refreshing it while idle and our writes can themselves emit events.
+        if current.get("title") != title:
+            call("pane", "report-metadata", agent["pane_id"], "--source", SOURCE,
+                 "--agent", kind, "--title", title)
+
+
+def watch_herdr():
+    config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    request = {"id": "titles", "method": "events.subscribe", "params": {
+        "subscriptions": [{"type": kind} for kind in
+                          ("pane.updated", "pane.agent_detected", "tab.renamed")]}}
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(str(config / "herdr/herdr.sock"))
+        client.sendall(json.dumps(request).encode() + b"\n")
+        with client.makefile("r", encoding="utf-8") as lines:
+            if json.loads(lines.readline())["result"]["type"] != "subscription_started":
+                raise ConnectionError("Herdr refused title subscription")
+            sync()
+            for line in lines:
+                data = json.loads(line)["data"]
+                if data["type"] == "pane_updated":
+                    pane = data["pane"]
+                    if pane.get("agent_session"):
+                        sync([pane])
+                elif data["type"] in {"pane_agent_detected", "tab_renamed"}:
+                    sync()
+    raise ConnectionError("Herdr events disconnected")
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    watchers = {"core": watch_core, "herdr": watch_herdr}
+    parser.add_argument("--watch", choices=watchers, help="subscribe to title changes")
+    args = parser.parse_args()
     failed = False
-    for publish in (sync, sync_core):
+    tasks = [watchers[args.watch]] if args.watch else [sync, sync_core]
+    for publish in tasks:
         try:
             publish()
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
