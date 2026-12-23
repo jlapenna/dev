@@ -13,6 +13,7 @@ import sys
 
 SOURCE = "homegit:session-title"
 AUTO_TAB = "homegit.codex-tab"
+AUTO_TAB_APPS = {"agy", "antigravity", "codex"}
 GENERIC_TITLES = {
     "agy",
     "antigravity",
@@ -105,11 +106,15 @@ def tab_update(terminal):
     # Only Other terminals use an address as a fixed tab name. Workspace
     # tabs can contain splits and already follow the active pane in Ovis.
     title = ""
+    status = terminal.get("status") or {}
     if (terminal.get("state") == "live" and not terminal.get("name")
             and not any(labels.get(key) for key in ("herdr.space", "herdr.tab", "where"))
-            and (terminal.get("status") or {}).get("app") == "codex"):
-        title = clean(terminal.get("title"))
-        if title.lower() in GENERIC_TITLES or title.startswith(("codex ", "/", "~/")):
+            and status.get("app") in AUTO_TAB_APPS):
+        # Prefer status.title: Antigravity exposes the clean session title
+        # there even when terminal.title carries a status prefix.
+        title = clean(status.get("title")) or clean(terminal.get("title"))
+        if (title.lower() in GENERIC_TITLES
+                or title.startswith(("agy ", "antigravity ", "codex ", "/", "~/"))):
             title = ""
         # Ovis limits names to 80 UTF-16 code units. Drop a split surrogate.
         title = title.encode("utf-16-le")[:160].decode("utf-16-le", "ignore").rstrip()

@@ -109,6 +109,30 @@ class TitlesTest(unittest.TestCase):
         terminal['title'] = 'a' * 79 + '🚀'
         self.assertEqual(titles.tab_update(terminal)['ovis.tab'], 'a' * 79)
 
+    def test_standalone_antigravity_tab_prefers_status_title_and_ignores_generic(self):
+        terminal = dict(
+            address='t9', state='live',
+            status={'app': 'antigravity', 'state': 'blocked', 'title': 'Add EGM support'},
+            title='⚑ 1 needs you · Add EGM support',
+        )
+        managed = {'ovis.tab': 'Add EGM support', titles.AUTO_TAB: 'Add EGM support'}
+        self.assertEqual(titles.tab_update(terminal), managed)
+        terminal['labels'] = managed
+        self.assertEqual(titles.tab_update(terminal), {})
+        # Falls back to terminal.title when status.title is absent, and accepts app='agy'.
+        fallback = dict(address='t10', state='live', status={'app': 'agy'}, title='Fallback title')
+        self.assertEqual(titles.tab_update(fallback),
+                         {'ovis.tab': 'Fallback title', titles.AUTO_TAB: 'Fallback title'})
+        # Generic or command-like titles are ignored, and exit/workspace releases the label.
+        for change in [dict(status={'app': 'antigravity', 'title': 'Antigravity'}),
+                       dict(status={'app': 'antigravity'}, title='agy --resume'),
+                       dict(status={'app': 'antigravity'}, title='antigravity --help'),
+                       dict(status=None),
+                       dict(labels={**managed, 'herdr.space': 'workspace'})]:
+            with self.subTest(change=change):
+                self.assertEqual(titles.tab_update({**terminal, **change}),
+                                 {'ovis.tab': '', titles.AUTO_TAB: ''})
+
     @patch.object(titles.shutil, 'which', return_value='/bin/hc')
     def test_core_rechecks_before_writing_only_local_changed_tabs(self, _which):
         first = dict(address='t1', state='live', status={'app': 'codex'}, title='Old')
@@ -159,6 +183,30 @@ class TitlesTest(unittest.TestCase):
             titles.core_events(map(json.dumps, messages))
         self.assertEqual(update.call_args_list, [call('t1'), call('t1')])
         self.assertEqual(rpc.call_args_list, [call('doc.get', name='herdr-app')] * 4)
+
+    def test_core_events_follow_antigravity_status_title_without_prefix_churn(self):
+        terminal = dict(
+            address='t9', state='live',
+            status={'app': 'antigravity', 'state': 'working', 'title': 'One'},
+            title='One',
+            labels={'ovis.tab': 'One', titles.AUTO_TAB: 'One'},
+        )
+
+        def event(seq, kind, data):
+            return dict(method='event', params=dict(seq=seq, terminal='t9', type=kind, data=data))
+
+        messages = [
+            dict(terminals=[terminal], seq=1),
+            event(2, 'status', {'status': {'app': 'antigravity', 'state': 'blocked', 'title': 'One'}}),
+            event(3, 'title', {'title': '⚑ 1 needs you · One'}),
+            event(4, 'status', {'status': {'app': 'antigravity', 'state': 'working', 'title': 'Two'}}),
+        ]
+        with patch.object(titles, 'core_call', return_value={'value': None}) as rpc, \
+                patch.object(titles, 'update_core_tab') as update, \
+                patch.object(titles.shutil, 'which', return_value='hc'):
+            titles.core_events(map(json.dumps, messages))
+        self.assertEqual(update.call_args_list, [call('t9')])
+        self.assertEqual(rpc.call_args_list, [call('doc.get', name='herdr-app')] * 2)
 
     def test_classic_subscribes_before_sync_and_skips_unchanged_metadata(self):
         pane = dict(agent('codex', 'id'), label='Current', title='Current')
