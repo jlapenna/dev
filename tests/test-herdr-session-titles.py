@@ -48,6 +48,8 @@ class TitlesTest(unittest.TestCase):
             codex['terminal_title_stripped'] = 'Old terminal title'
             agy = agent('agy', 'agy-id')
             agy['terminal_title_stripped'] = 'Terminal Agy Title'
+            pi = agent('pi', 'pi-id')
+            pi['terminal_title_stripped'] = 'Terminal Pi Title'
             original_open = Path.open
 
             def metadata_only(path, *args, **kwargs):
@@ -59,11 +61,12 @@ class TitlesTest(unittest.TestCase):
                     patch.object(Path, 'open', metadata_only), \
                     patch.object(Path, 'glob', side_effect=AssertionError('no transcript scans')):
                 found = titles.saved_titles([
-                    codex, claude, agy,
+                    codex, claude, agy, pi,
                     agent('claude', '../outside'), agent('claude', 'missing')], home)
             self.assertEqual(found, {('codex', 'codex-id'): 'Renamed Codex',
                                      ('claude', 'claude-id'): 'Chosen Claude',
-                                     ('agy', 'agy-id'): 'Terminal Agy Title'})
+                                     ('agy', 'agy-id'): 'Terminal Agy Title',
+                                     ('pi', 'pi-id'): 'Terminal Pi Title'})
 
     def test_changed_session_is_not_given_the_previous_title(self):
         original, replacement = agent('codex', 'old'), agent('codex', 'new')
@@ -91,7 +94,7 @@ class TitlesTest(unittest.TestCase):
         terminal['title'] = 'Next task'
         self.assertEqual(titles.tab_update(terminal),
                          {'ovis.tab': 'Next task', titles.AUTO_TAB: 'Next task'})
-        for change in [dict(status=None), dict(status={'app': 'claude'}),
+        for change in [dict(status=None), dict(status={'app': 'vim'}),
                        dict(labels={**managed, 'herdr.space': 'workspace'})]:
             self.assertEqual(titles.tab_update({**terminal, **change}),
                              {'ovis.tab': '', titles.AUTO_TAB: ''})
@@ -102,7 +105,7 @@ class TitlesTest(unittest.TestCase):
         terminal = dict(state='live', status={'app': 'codex'}, title='New task')
         for change in [dict(name='worker'), dict(labels={'ovis.tab': 'Manual'}),
                        dict(labels={'herdr.tab': 'tab'}), dict(labels={'herdr.space': 's'}),
-                       dict(status={'app': 'claude'}), dict(status=None), dict(title='Codex'),
+                       dict(status={'app': 'vim'}), dict(status=None), dict(title='Codex'),
                        dict(title='codex -- prompt'), dict(title='~/repo'), dict(title='')]:
             with self.subTest(change=change):
                 self.assertEqual(titles.tab_update({**terminal, **change}), {})
@@ -132,6 +135,25 @@ class TitlesTest(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(titles.tab_update({**terminal, **change}),
                                  {'ovis.tab': '', titles.AUTO_TAB: ''})
+
+    def test_all_five_agents_sync_standalone_tabs_and_filter_generic_titles(self):
+        for app, generic, cmd in [
+            ('agy', 'agy', 'agy --resume'),
+            ('antigravity', 'Antigravity', 'antigravity --help'),
+            ('claude', 'Claude Code', 'claude --resume'),
+            ('claude-code', 'claude-code', 'claude-code --print'),
+            ('codex', 'Codex', 'codex -- prompt'),
+            ('opencode', 'OpenCode', 'opencode --session s1'),
+            ('pi', 'pi', 'pi --continue'),
+        ]:
+            with self.subTest(app=app):
+                base = dict(address='t11', state='live', status={'app': app})
+                self.assertEqual(
+                    titles.tab_update({**base, 'title': f'Task for {app}'}),
+                    {'ovis.tab': f'Task for {app}', titles.AUTO_TAB: f'Task for {app}'},
+                )
+                self.assertEqual(titles.tab_update({**base, 'title': generic}), {})
+                self.assertEqual(titles.tab_update({**base, 'title': cmd}), {})
 
     @patch.object(titles.shutil, 'which', return_value='/bin/hc')
     def test_core_rechecks_before_writing_only_local_changed_tabs(self, _which):
