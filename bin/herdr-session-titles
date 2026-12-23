@@ -121,6 +121,17 @@ def terminal_status(terminal):
         for record in child_records.values():
             if isinstance(record, dict) and record.get("app") in AUTO_TAB_APPS:
                 return record
+    fg = terminal.get("foreground")
+    if isinstance(fg, dict):
+        argv = fg.get("argv") if isinstance(fg.get("argv"), list) else []
+        raw_name = fg.get("name") or (argv[0] if argv else "")
+        name = Path(str(raw_name)).name if raw_name else ""
+        if name in {"node", "nodejs"} and len(argv) > 1:
+            script = Path(str(argv[1])).name
+            if script in AUTO_TAB_APPS:
+                return {"app": script}
+        if name in AUTO_TAB_APPS:
+            return {"app": name}
     return None
 
 
@@ -132,11 +143,13 @@ def tab_update(terminal):
         # the same text as an earlier automatic title.
         return {AUTO_TAB: ""} if previous else {}
 
-    # Only Other terminals use an address as a fixed tab name. Workspace
-    # tabs can contain splits and already follow the active pane in Ovis.
+    # Only Other terminals use an address or slug name as a fixed tab name.
+    # Workspace tabs can contain splits and already follow the active pane in
+    # Ovis. Named standalone terminals (such as agent-fork tabs) keep their
+    # hc slug in `name` while `ovis.tab` follows the live session title.
     title = ""
     status = terminal_status(terminal)
-    if (terminal.get("state") == "live" and not terminal.get("name")
+    if (terminal.get("state") == "live"
             and not any(labels.get(key) for key in ("herdr.space", "herdr.tab", "where"))
             and status is not None):
         # Prefer status.title: Antigravity exposes the clean session title

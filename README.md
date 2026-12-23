@@ -77,13 +77,15 @@ updates, and leaves scheduling to the consuming environment. Its metadata
 producer key remains `homegit:session-title` for existing consumers.
 
 With a local herdr-core (`hc`), the helper also follows Antigravity, Claude
-Code, Codex, OpenCode, and Pi session titles for unnamed, standalone tabs in
-Ovis's Other terminals. Ovis otherwise uses the terminal address as a fixed tab
-name. The pane already shows the native title. The helper prefers `status.title`
-over the raw terminal title so status prefixes do not leak into the tab name. It
+Code, Codex, OpenCode, and Pi session titles for standalone tabs in Ovis's
+Other terminals, including forked or slug-named `hc` terminals. Ovis otherwise
+uses the terminal address or slug name as a fixed tab name. The pane already
+shows the native title. The helper prefers `status.title` over the raw terminal
+title so status prefixes do not leak into the tab name, and falls back to
+`records` and `foreground` when an agent does not publish a root `status`. It
 records its last automatic tab label alongside `ovis.tab`, yields to manual
-names, and clears its own label when the agent exits or the terminal joins a
-workspace. It never moves terminals or edits layouts.
+`ovis.tab` names, and clears its own label when the agent exits or the terminal
+joins a workspace. It never moves terminals or edits layouts.
 
 Run `herdr-session-titles --watch core` for the herdr-core event stream, or
 `--watch herdr` for the classic default session. Each subscribes before applying

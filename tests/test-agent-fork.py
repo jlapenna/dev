@@ -235,6 +235,16 @@ elif args[:1] == ['send']:
                                     args[-2] + ' is still starting: its output has not settled'}},
                          separators=(',', ':')))
         sys.exit(1)
+elif args[:1] == ['events']:
+    target = args[args.index('--terminal') + 1] if '--terminal' in args else 't99'
+    boot = int(os.environ.get('HC_BOOT_GETS', '0'))
+    if boot > 0:
+        print(json.dumps({'terminals': [{'address': target, 'state': 'live', 'status': None}], 'seq': 1}), flush=True)
+        print(json.dumps({'method': 'event', 'params': {'seq': 2, 'terminal': target, 'type': 'status',
+                          'data': {'status': {'app': 'antigravity', 'state': 'idle'}}}}), flush=True)
+    else:
+        print(json.dumps({'terminals': [{'address': target, 'state': 'live',
+                          'status': {'app': 'antigravity', 'state': 'idle'}}], 'seq': 1}), flush=True)
 elif args[:1] in [['wait'], ['keys'], ['read'], ['rm']]:
     pass
 else:
@@ -516,8 +526,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.returncode == 0, result.stderr
     assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
                                      '--conversation', 'agy-env-sid'], req['params']['argv']
-    boot_gets = [c for c in calls if c[:2] == ['get', 't99']]
-    assert len(boot_gets) >= 3, boot_gets
+    assert ['events', '--json', '--terminal', 't99'] in calls, calls
+    assert not any(c[:2] == ['get', 't99'] for c in calls), calls
     sends = [c for c in calls if c[:1] == ['send']]
     assert len(sends) == 4 and all(c[1:4] == ['--if', 'idle', 't99'] for c in sends), sends
     assert all(e['caller'] is None for e in send_envs), send_envs

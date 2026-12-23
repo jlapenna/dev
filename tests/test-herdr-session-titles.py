@@ -101,9 +101,12 @@ class TitlesTest(unittest.TestCase):
         terminal['labels'] = {**managed, 'ovis.tab': 'Manual'}
         self.assertEqual(titles.tab_update(terminal), {titles.AUTO_TAB: ''})
 
-    def test_only_unnamed_standalone_codex_tabs_get_titles(self):
+    def test_only_standalone_agent_tabs_get_titles(self):
         terminal = dict(state='live', status={'app': 'codex'}, title='New task')
-        for change in [dict(name='worker'), dict(labels={'ovis.tab': 'Manual'}),
+        # Slug-named standalone terminals (e.g. agent-fork tabs) also track live titles.
+        self.assertEqual(titles.tab_update({**terminal, 'name': 'fix-fork-tab'}),
+                         {'ovis.tab': 'New task', titles.AUTO_TAB: 'New task'})
+        for change in [dict(labels={'ovis.tab': 'Manual'}),
                        dict(labels={'herdr.tab': 'tab'}), dict(labels={'herdr.space': 's'}),
                        dict(status={'app': 'vim'}), dict(status=None), dict(title='Codex'),
                        dict(title='codex -- prompt'), dict(title='~/repo'), dict(title='')]:
@@ -169,6 +172,13 @@ class TitlesTest(unittest.TestCase):
                         title='Refactor cache')
         self.assertEqual(titles.tab_update(opencode),
                          {'ovis.tab': 'Refactor cache', titles.AUTO_TAB: 'Refactor cache'})
+        # Pi running without an OSC 7501 status report falls back to foreground.
+        for fg in [{'name': 'pi'}, {'name': 'node', 'argv': ['node', '/usr/local/bin/pi']}]:
+            pi_fg = dict(address='t15', state='live', status=None, records=None,
+                         foreground=fg, title='π - Investigate cache')
+            self.assertEqual(titles.tab_update(pi_fg),
+                             {'ovis.tab': 'π - Investigate cache',
+                              titles.AUTO_TAB: 'π - Investigate cache'})
 
     @patch.object(titles.shutil, 'which', return_value='/bin/hc')
     def test_core_rechecks_before_writing_only_local_changed_tabs(self, _which):
