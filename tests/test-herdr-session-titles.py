@@ -154,6 +154,21 @@ class TitlesTest(unittest.TestCase):
                 )
                 self.assertEqual(titles.tab_update({**base, 'title': generic}), {})
                 self.assertEqual(titles.tab_update({**base, 'title': cmd}), {})
+        # Pi bare glyph, Claude spinner/idle prefixes, and OpenCode records.
+        self.assertEqual(titles.tab_update(dict(address='t12', state='live',
+                                                status={'app': 'pi'}, title='π')), {})
+        self.assertEqual(titles.tab_update(dict(address='t13', state='live',
+                                                status={'app': 'claude-code'},
+                                                title='✳ Claude Code')), {})
+        self.assertEqual(titles.tab_update(dict(address='t13', state='live',
+                                                status={'app': 'claude-code'},
+                                                title='✳ Fix login bug')),
+                         {'ovis.tab': 'Fix login bug', titles.AUTO_TAB: 'Fix login bug'})
+        opencode = dict(address='t14', state='live', status=None,
+                        records={'ses_1': {'app': 'opencode', 'state': 'working'}},
+                        title='Refactor cache')
+        self.assertEqual(titles.tab_update(opencode),
+                         {'ovis.tab': 'Refactor cache', titles.AUTO_TAB: 'Refactor cache'})
 
     @patch.object(titles.shutil, 'which', return_value='/bin/hc')
     def test_core_rechecks_before_writing_only_local_changed_tabs(self, _which):
@@ -228,6 +243,32 @@ class TitlesTest(unittest.TestCase):
                 patch.object(titles.shutil, 'which', return_value='hc'):
             titles.core_events(map(json.dumps, messages))
         self.assertEqual(update.call_args_list, [call('t9')])
+        self.assertEqual(rpc.call_args_list, [call('doc.get', name='herdr-app')] * 2)
+
+    def test_core_events_ignore_claude_spinner_and_track_opencode_records(self):
+        claude = dict(
+            address='t13', state='live',
+            status={'app': 'claude-code', 'state': 'working'},
+            title='✳ Fix login bug',
+            labels={'ovis.tab': 'Fix login bug', titles.AUTO_TAB: 'Fix login bug'},
+        )
+        opencode = dict(address='t14', state='live', status=None, records=None, title='Refactor cache')
+
+        def event(seq, term, kind, data):
+            return dict(method='event', params=dict(seq=seq, terminal=term, type=kind, data=data))
+
+        messages = [
+            dict(terminals=[claude, opencode], seq=1),
+            event(2, 't13', 'title', {'title': '⠋ Fix login bug'}),
+            event(3, 't13', 'title', {'title': '⠙ Fix login bug'}),
+            event(4, 't14', 'status', {'status': None, 'records': {'ses_1': {'app': 'opencode', 'state': 'working'}}}),
+            event(5, 't14', 'status', {'status': None, 'records': None}),
+        ]
+        with patch.object(titles, 'core_call', return_value={'value': None}) as rpc, \
+                patch.object(titles, 'update_core_tab') as update, \
+                patch.object(titles.shutil, 'which', return_value='hc'):
+            titles.core_events(map(json.dumps, messages))
+        self.assertEqual(update.call_args_list, [call('t14')])
         self.assertEqual(rpc.call_args_list, [call('doc.get', name='herdr-app')] * 2)
 
     def test_classic_subscribes_before_sync_and_skips_unchanged_metadata(self):

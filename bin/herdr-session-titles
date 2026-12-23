@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -37,8 +38,10 @@ GENERIC_TITLES = {
     "codex cli",
     "opencode",
     "pi",
+    "π",
     "untitled",
 }
+SPINNER_PREFIX = re.compile(r"^[\u2733\u2800-\u28ff]\s+")
 
 
 def records(path):
@@ -109,6 +112,18 @@ def core_call(method, **params):
     return reply["result"]
 
 
+def terminal_status(terminal):
+    status = terminal.get("status")
+    if isinstance(status, dict) and status.get("app") in AUTO_TAB_APPS:
+        return status
+    child_records = terminal.get("records")
+    if isinstance(child_records, dict):
+        for record in child_records.values():
+            if isinstance(record, dict) and record.get("app") in AUTO_TAB_APPS:
+                return record
+    return None
+
+
 def tab_update(terminal):
     labels = terminal.get("labels") or {}
     previous = labels.get(AUTO_TAB, "")
@@ -120,13 +135,15 @@ def tab_update(terminal):
     # Only Other terminals use an address as a fixed tab name. Workspace
     # tabs can contain splits and already follow the active pane in Ovis.
     title = ""
-    status = terminal.get("status") or {}
+    status = terminal_status(terminal)
     if (terminal.get("state") == "live" and not terminal.get("name")
             and not any(labels.get(key) for key in ("herdr.space", "herdr.tab", "where"))
-            and status.get("app") in AUTO_TAB_APPS):
+            and status is not None):
         # Prefer status.title: Antigravity exposes the clean session title
-        # there even when terminal.title carries a status prefix.
+        # there even when terminal.title carries a status prefix. Strip
+        # leading Claude Code spinner/idle glyphs so animations do not churn.
         title = clean(status.get("title")) or clean(terminal.get("title"))
+        title = SPINNER_PREFIX.sub("", title)
         if title.lower() in GENERIC_TITLES or title.startswith(COMMAND_PREFIXES):
             title = ""
         # Ovis limits names to 80 UTF-16 code units. Drop a split surrogate.
@@ -189,6 +206,8 @@ def core_events(lines):
             known[address] = data
         elif kind in {"title", "labels", "status"} and address in known:
             known[address][kind] = data.get(kind)
+            if kind == "status" and "records" in data:
+                known[address]["records"] = data.get("records")
         else:
             continue
         # No RPC for our label echo, another agent's activity, or a status
