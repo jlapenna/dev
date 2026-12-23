@@ -23,7 +23,7 @@ model recipes, and deployment procedures belong to the consuming environment.
 
 The fork skills use [bin/agent-fork](bin/agent-fork). Put `bin` on your `PATH`,
 or install that executable into a directory already on it. It requires Bash,
-`jq`, and the corresponding Claude Code, Codex, or OpenCode executable. On the
+`jq`, and the corresponding Antigravity, Claude Code, Codex, OpenCode, or Pi executable. On the
 older Herdr multiplexer it also requires `herdr`; inside a herdr-core terminal
 (`hc`, `HC_TERMINAL_ID` set) it uses `hc` and resolves the session from the
 agent's own session records. Run it from an existing coding-agent pane or
@@ -41,6 +41,15 @@ with the corresponding agent's unattended permission flags; use it only in
 an environment where that execution mode is authorized. A failed startup leaves
 the new pane open for inspection and returns the actual failure.
 
+In Pi, run `/skill:fork-tab Investigate the cache misses` or use
+`/skill:fork-pane` for a split. Use a saved session and a Pi version that
+exposes `PI_SESSION_FILE` and `PI_SESSION_ID` to shell tools. The helper
+checks the session header against that ID before creating anything. It passes
+the exact file to Pi's `--fork`, retains the active provider, model and
+reasoning level when supplied, and sets the title with `--name`. The new
+session receives the task once. Ephemeral or mismatched sessions fail
+without guessing from neighboring sessions.
+
 User-facing sessions stay open for review and continuation until the user asks
 to close them. Agent-spawned workers doing delegated work exit automatically
 only after completing and verifying their task, stopping their background work,
@@ -51,7 +60,7 @@ the worker stays open and reports the blocker. A fork is not necessarily a worke
 
 After successful delivery, a worker runs `agent-fork exit`. It returns at once
 and leaves a detached waiter. When the current turn ends, the waiter sends
-`/exit` and closes the pane. It stands down if the session is busy again by then.
+`/exit` (`/quit` for Pi) and closes the pane. It stands down if the session is busy again by then.
 The helper supplies these lifecycle instructions to each fork; it does not
 itself verify task completion or delivery to the parent.
 
