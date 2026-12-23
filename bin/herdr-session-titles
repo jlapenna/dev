@@ -13,16 +13,30 @@ import sys
 
 SOURCE = "homegit:session-title"
 AUTO_TAB = "homegit.codex-tab"
-AUTO_TAB_APPS = {"agy", "antigravity", "codex"}
+CLASSIC_AGENTS = {"agy", "claude", "codex", "opencode", "pi"}
+AUTO_TAB_APPS = CLASSIC_AGENTS | {"antigravity", "claude-code"}
+COMMAND_PREFIXES = (
+    "agy ",
+    "antigravity ",
+    "claude ",
+    "claude-code ",
+    "codex ",
+    "opencode ",
+    "pi ",
+    "/",
+    "~/",
+)
 GENERIC_TITLES = {
     "agy",
     "antigravity",
     "antigravity cli",
     "claude",
     "claude code",
+    "claude-code",
     "codex",
     "codex cli",
     "opencode",
+    "pi",
     "untitled",
 }
 
@@ -59,7 +73,7 @@ def saved_titles(agents, home):
         session = agent.get("agent_session") or {}
         sid = session.get("value", "")
         kind = agent.get("agent")
-        if (kind not in {"agy", "claude", "codex", "opencode"}
+        if (kind not in CLASSIC_AGENTS
                 or session.get("agent") != kind or session.get("kind") != "id"):
             continue
         # Native /rename updates this metadata and the saved session together.
@@ -113,8 +127,7 @@ def tab_update(terminal):
         # Prefer status.title: Antigravity exposes the clean session title
         # there even when terminal.title carries a status prefix.
         title = clean(status.get("title")) or clean(terminal.get("title"))
-        if (title.lower() in GENERIC_TITLES
-                or title.startswith(("agy ", "antigravity ", "codex ", "/", "~/"))):
+        if title.lower() in GENERIC_TITLES or title.startswith(COMMAND_PREFIXES):
             title = ""
         # Ovis limits names to 80 UTF-16 code units. Drop a split surrogate.
         title = title.encode("utf-16-le")[:160].decode("utf-16-le", "ignore").rstrip()
