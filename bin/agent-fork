@@ -43,7 +43,6 @@ esac
 # Backend: herdr-core (`hc`, sets HC_TERMINAL_ID) when present, else the older
 # Herdr multiplexer (sets HERDR_ENV=1). One live stack at a time; hc wins.
 backend=""
-caller_codex_session=""
 if [ -n "${HC_TERMINAL_ID:-}" ]; then backend=hc
 elif [ "${HERDR_ENV:-}" = 1 ]; then backend=herdr
 elif [ "$where" != exit ] &&
@@ -63,7 +62,6 @@ elif [ "$where" != exit ] &&
     jq -r '.terminals[] | select(.state == "live" and .agent == "codex") | .address')
   if [ "${#matches[@]}" -eq 1 ]; then
     HC_TERMINAL_ID=${matches[0]}
-    caller_codex_session=$CODEX_THREAD_ID
     backend=hc
   elif [ "${#matches[@]}" -gt 1 ]; then
     echo "ERROR: Codex thread matches more than one Herdr terminal" >&2
@@ -140,10 +138,6 @@ task=""
 [ -n "${task//[[:space:]]/}" ] ||
   task="The user has not given you a task yet. Acknowledge briefly that you understand, then wait for instructions."
 
-# The agent's session records are written after its terminal starts, so a
-# session this fresh belongs to this terminal.
-FRESH_SLACK=5000
-
 # Pi sets both fields on each shell tool call, even after a session switch.
 # A directory may have several active sessions, so never guess by recency.
 pi_session_id() {
@@ -177,87 +171,7 @@ case "$backend" in
     fg_pid=$(jq -r --arg app "$fg" '
       .foreground.pid // (if ((.argv[0] // "") | split("/") | last) == $app
                           then .pid else null end) // empty' <<<"$me")
-    term_created=$(jq -er '.created_ms' <<<"$me")
-    since=$((term_created - FRESH_SLACK))
     sid=""
-    case "$kind" in
-      pi) sid=$(pi_session_id) ;;
-      opencode)
-        # opencode records sessions in one SQLite database; the newest one
-        # created after this terminal started is this session.
-        db=$HOME/.local/share/opencode/opencode.db
-        if [ -n "$fork_sid" ]; then
-          sid=$parent_sid
-        elif [ -f "$db" ]; then
-          sid=$(sqlite3 "file:$db?mode=ro" \
-            "select id from session where time_created >= $since order by time_created desc limit 1" 2>/dev/null || true)
-        fi
-        ;;
-      codex)
-        sid=$caller_codex_session
-        if [ -z "$sid" ]; then
-          # A resumed session can predate this terminal. The exact resume ID
-          # in the launch argv takes precedence over guessing by time and cwd.
-          sid=$(jq -r '.argv // [] | index("resume") as $i |
-                         if $i == null then empty else .[$i + 1] // empty end' <<<"$me")
-          [[ "$sid" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || sid=""
-        fi
-        if [ -z "$sid" ]; then
-          # Each codex rollout file names its session id and records its start
-          # time and cwd in the first line.
-          newest=0
-          while IFS= read -r f; do
-            meta=$(head -n 1 "$f" | jq -r 'select(.type == "session_meta") | .payload // {} | [.id // "", .cwd // ""] | @tsv' 2>/dev/null || true)
-            fsid=${meta%%$'\t'*}
-            fcwd=${meta#*$'\t'}
-            [ -n "$fsid" ] && [ "$fcwd" = "$cwd" ] || continue
-            fstart=$(date -d "${f#*rollout-}" +%s%N 2>/dev/null | cut -c1-13 || true)
-            fstart=${fstart%%[!0-9]*}
-            case "$fstart" in '' | *[!0-9]*) fstart=$(stat -c %Y "$f")000 ;; esac
-            [ "$fstart" -ge "$since" ] && [ "$fstart" -gt "$newest" ] || continue
-            newest=$fstart
-            sid=$fsid
-          done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -newermt "@$((since / 1000 - 3600))" 2>/dev/null)
-        fi
-        ;;
-      claude)
-        # Claude writes one transcript per session under a slug of the cwd;
-        # this session's file is the newest one in the window.
-        slug=$(printf '%s' "$cwd" | sed 's/[^A-Za-z0-9]/-/g')
-        newest=0
-        for f in "$HOME/.claude/projects/$slug"/*.jsonl; do
-          [ -e "$f" ] || continue
-          fm=$(stat -c %Y "$f")000
-          [ "$fm" -ge "$since" ] && [ "$fm" -gt "$newest" ] || continue
-          newest=$fm
-          sid=${f##*/}
-          sid=${sid%.jsonl}
-        done
-        ;;
-      agy)
-        # Antigravity sets ANTIGRAVITY_CONVERSATION_ID in every tool call;
-        # prefer it over mtime scanning so concurrent agy sessions cannot
-        # collide and resumed conversations (whose .db stays uncheckpointed
-        # while .db-wal grows) still resolve.
-        if [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then
-          sid=$ANTIGRAVITY_CONVERSATION_ID
-        else
-          newest=0
-          for f in "$HOME/.gemini/antigravity-cli/conversations"/*.db \
-                   "$HOME/.gemini/antigravity-cli/conversations"/*.db-wal; do
-            [ -e "$f" ] || continue
-            fm=$(stat -c %Y "$f")000
-            [ "$fm" -ge "$since" ] && [ "$fm" -gt "$newest" ] || continue
-            newest=$fm
-            sid=${f##*/}
-            sid=${sid%.db-wal}
-            sid=${sid%.db}
-          done
-        fi
-        ;;
-    esac
-    { test -n "${sid:-}" && test "$sid" != null; } ||
-      { echo "ERROR: could not resolve the $kind session id for terminal $HC_TERMINAL_ID (a new session may need one exchange first)" >&2; exit 1; }
     source_term=$HC_TERMINAL_ID
     place=terminal
     place_id=$source_term
@@ -267,17 +181,34 @@ case "$backend" in
     # workspace move changes the live pane ID without changing the shell environment.
     caller=$(herdr pane get "$HERDR_PANE_ID")
     kind=$(jq -r '.result.pane | .agent // .agent_session.agent // empty' <<<"$caller")
-    sid=$(jq -r '.result.pane.agent_session.value // empty' <<<"$caller")
-    if [ "$kind" = pi ]; then sid=$(pi_session_id); fi
+    sid=$(jq -r '.result.pane.agent_session | select(.kind == "id") | .value // empty' <<<"$caller")
     source_pane=$(jq -er '.result.pane.pane_id' <<<"$caller")
     workspace=$(jq -er '.result.pane.workspace_id' <<<"$caller")
-    { test -n "${sid:-}" && test "$sid" != null; } ||
-      { echo "ERROR: could not resolve the session id for pane $HERDR_PANE_ID (a new session may need one exchange first)" >&2; exit 1; }
     source_term=$source_pane
     place=pane
     place_id=$source_pane
     ;;
 esac
+
+# Only the current agent's identity is relevant. Never infer a caller from
+# the newest file, process launch arguments or another agent's environment.
+case "$kind" in
+  codex) native=${CODEX_THREAD_ID:-} ;;
+  claude) native=${CLAUDE_CODE_SESSION_ID:-} ;;
+  agy) native=${ANTIGRAVITY_CONVERSATION_ID:-} ;;
+  opencode) native=${OPENCODE_SESSION_ID:-${parent_sid:-}} ;;
+  pi) native=$(pi_session_id) ;;
+  *) native="" ;;
+esac
+if [ -n "$sid" ] && [ -n "$native" ] && [ "$sid" != "$native" ]; then
+  echo "ERROR: $kind session does not match the calling $place $place_id" >&2
+  exit 1
+fi
+sid=${native:-$sid}
+if ! [[ "$sid" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && "$sid" != null ]]; then
+  echo "ERROR: could not resolve the session id for $kind in $place $place_id. Run the fork command from the active agent." >&2
+  exit 1
+fi
 
 if [ -n "$fork_sid" ] && { [ "$kind" != opencode ] || [ "$sid" != "$parent_sid" ]; }; then
   echo "ERROR: calling terminal does not match the OpenCode parent session" >&2
@@ -328,7 +259,7 @@ case "$kind" in
     else
       args=(--session "$sid" --fork --auto)
     fi
-    extra=$'\n- Inspect the original session with: opencode export '"$sid"
+    extra=""
     task_arg=no  # opencode takes no positional task; its notice goes in with `hc send`
     ;;
   *)
@@ -358,9 +289,20 @@ if [ -n "$title" ]; then
   done
 fi
 
+receipt=$(dirname "$(readlink -f "$0")")/fork-receipt.py
+if ! command -v python3 >/dev/null || [ ! -r "$receipt" ]; then
+  echo "ERROR: agent-fork requires Python 3 and fork-receipt.py beside the launcher" >&2
+  exit 1
+fi
+if [ "$kind" = opencode ]; then
+  python3 "$receipt" opencode-parent "$sid" "$fork_sid" "$where"
+fi
+started=$(date +%s)
+reference=$(python3 -c 'import uuid; print(uuid.uuid4())')
+
 notice_for() {
   cat <<EOF
-You are a fork of $label session $sid, created with fork-$where. Everything in your history above was copied from that original conversation, which continues separately in herdr $place $place_id. You are now the divergent branch:
+You are a fork of $label session $sid, created with fork-$where. Everything in your history above was copied from that original conversation, which continues separately in herdr $place $place_id. Fork reference: $reference. You are now the divergent branch:
 - Treat shared history as context, not live state; the original kept acting on the world after the copy point, so re-verify files, git state, and processes before relying on them.${extra}
 - Do not edit the original session; work only in this fork.
 $(
@@ -381,6 +323,54 @@ $task
 EOF
 }
 
+notice=$(notice_for)
+# The Antigravity process initially has the parent open. Require its native
+# confirmation for this parent before touching the title or sending any text.
+confirm_agy_branch() {
+  local target=$1 deadline=$((SECONDS + ${AGENT_FORK_READY_TIMEOUT:-60}))
+  local -a read_cmd=(hc read "$target" --lines 30)
+  if [ "$backend" = herdr ]; then
+    read_cmd=(herdr pane read "$target" --source recent --lines 30)
+  fi
+  while true; do
+    if "${read_cmd[@]}" 2>/dev/null | awk -v parent="$sid" '
+      /Forked conversation\./ { forked = 1 }
+      forked && /To go back, use: \/resume / && $NF == parent { confirmed = 1 }
+      END { exit !confirmed }'; then
+      return
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "ERROR: Antigravity did not confirm /fork from $sid in $target. Task withheld." >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
+}
+
+verify_delivery() {
+  local target=$1 child
+  if ! child=$(python3 "$receipt" "$kind" "$sid" "$fork_sid" "$started" <<<"$notice"); then
+    echo "ERROR: cannot confirm one task in $place $target. Inspect it before retrying. Do not resend." >&2
+    exit 1
+  fi
+  if [ "$backend" = hc ]; then
+    local live app
+    live=$(hc get "$target" --json) || live='{}'
+    app=$(hc_agent <<<"$live")
+    [ "$app" != antigravity ] || app=agy
+    if [ "$app" != "$kind" ] || ! jq -e '.state == "live"' <<<"$live" >/dev/null; then
+      echo "ERROR: task recorded in $child but $kind is no longer confirmed live in terminal $target. Do not resend." >&2
+      exit 1
+    fi
+  elif ! herdr pane get "$target" | jq -e --arg kind "$kind" --arg child "$child" '
+    .result.pane | (.agent // .agent_session.agent) == $kind and
+    (.agent_session.value // $child) == $child' >/dev/null; then
+    echo "ERROR: task recorded in $child but pane $target does not confirm the child. Do not resend." >&2
+    exit 1
+  fi
+  echo "Confirmed one task in $label child session $child."
+}
+
 if [ "$backend" = hc ]; then
   # herdr-core has no agent registry: the fork is a plain terminal running the
   # agent's own fork command, with the task delivered as its first message.
@@ -394,17 +384,17 @@ if [ "$backend" = hc ]; then
   [ -n "${fg_pid:-}" ] && [ -r "/proc/$fg_pid/environ" ] && env_in=/proc/$fg_pid/environ
   req=$(jq -Rsc --arg caller "$HC_TERMINAL_ID" --arg cwd "$cwd" \
     '{jsonrpc: "2.0", id: 1, method: "terminal.run", params: {
-        name: "__NAME__", caller: $caller, cwd: $cwd,
+        caller: $caller, cwd: $cwd,
         outlive_parent: true,
         env: (reduce split("\u0000")[] as $kv ({};
           if $kv == "" then .
-          elif ($kv | startswith("HC_") or startswith("PI_SESSION_ID=") or startswith("PI_SESSION_FILE=")) then .
+          elif ($kv | test("^(HC_|(PI_SESSION_ID|PI_SESSION_FILE|CLAUDE_CODE_SESSION_ID|CODEX_THREAD_ID|ANTIGRAVITY_CONVERSATION_ID|OPENCODE_SESSION_ID)=)")) then .
           else . + {($kv | split("=") | first): ($kv | sub("^[^=]*="; ""))}
           end))
       }}' < "$env_in")
   if [ "$task_arg" = yes ]; then
     req=$(jq -c '.params.argv = $ARGS.positional' --args -- \
-      "$bin" "${args[@]}" "$(notice_for)" <<<"$req")
+      "$bin" "${args[@]}" "$notice" <<<"$req")
   else
     req=$(jq -c '.params.argv = $ARGS.positional' --args -- \
       "$bin" "${args[@]}" <<<"$req")
@@ -426,19 +416,24 @@ if [ "$backend" = hc ]; then
   fi
   created=""
   for candidate in "$name" "$name-2" "$name-3"; do
-    reply=$(printf '%s\n' "${req//'__NAME__'/"$candidate"}" |
-      timeout 15 hc connect --json 2>/dev/null) || reply=
-    reply=$(jq -Rs '[splits("\n")] | map(fromjson?) | map(select(has("result"))) |
-      first(.[] | .result) // empty' <<<"$reply") || reply=
-    if [ -n "$reply" ] && jq -e '.address' >/dev/null <<<"$reply"; then
-      name=$candidate
-      created=$reply
-      break
+    # An empty reply or broken connection may follow a successful launch.
+    # Retry only the server's explicit pre-launch name collision refusal.
+    reply=$(jq -c --arg name "$candidate" '.params.name = $name' <<<"$req" |
+      timeout 15 hc connect --json 2>/dev/null) || reply=""
+    reply=$(jq -Rsc '[splits("\n") | fromjson? | select(.id == 1)] | first // {}' <<<"$reply")
+    if jq -e '.error.data.kind == "name_taken"' <<<"$reply" >/dev/null; then
+      continue
     fi
+    term=$(jq -r '.result.address // empty' <<<"$reply")
+    if [ -z "$term" ] || [ "$term" = "$HC_TERMINAL_ID" ]; then
+      echo "ERROR: launch unconfirmed. Inspect hc get $candidate before retrying. Do not resend." >&2
+      exit 1
+    fi
+    name=$candidate
+    created=$term
+    break
   done
-  [ -n "$created" ] ||
-    { echo "ERROR: hc run failed to start the fork" >&2; exit 1; }
-  term=$(jq -er '.address' <<<"$created")
+  [ -n "$created" ] || { echo "ERROR: all fork terminal names taken" >&2; exit 1; }
   # An agent that takes the task as an argument already has it: terminal.run
   # does not report first-message delivery, so a second send would either
   # duplicate the task or be refused while the agent starts, failing a fork
@@ -465,7 +460,7 @@ if [ "$backend" = hc ]; then
         attempt=$((attempt + 1))
         if ! grep -qE '"kind": *"(unavailable|status_mismatch)"' <<<"$out" || [ "$attempt" -ge "${AGENT_FORK_SEND_ATTEMPTS:-12}" ]; then
           echo "ERROR: the fork is running in terminal $term but its $what was not delivered: $out" >&2
-          echo "Do not start another fork; send the notice to $term once it is ready (hc read $term)." >&2
+          echo "Inspect the existing terminal with hc read $term. Do not resend." >&2
           exit 1
         fi
         sleep "${AGENT_FORK_SEND_RETRY_SECONDS:-10}"
@@ -524,14 +519,16 @@ if [ "$backend" = hc ]; then
       # Antigravity resumes the original conversation via --conversation and
       # branches it locally with /fork before any rename or notice is sent.
       hc_send_retry /fork "/fork command" yes
+      confirm_agy_branch "$term"
       if [ -n "$title" ]; then
         hc_send_retry "/rename $title" "title rename" yes
       fi
-      hc_send_retry "$(notice_for)" notice yes
+      hc_send_retry "$notice" notice yes
     else
-      hc_send_retry "$(notice_for)" notice
+      hc_send_retry "$notice" notice
     fi
   fi
+  verify_delivery "$term"
   echo "Forked $label session $sid into a new terminal ($term) named $name, in $cwd."
   echo "The fork was told it is a fork and that the original continues in terminal $source_term."
   echo "Focus stayed here."
@@ -546,7 +543,7 @@ else
   pane=$(herdr tab create --workspace "$workspace" --cwd "$PWD" --no-focus |
     jq -r '.result.root_pane.pane_id')
 fi
-{ test -n "$pane" && test "$pane" != null; } || { echo "ERROR: herdr $where creation failed" >&2; exit 1; }
+{ test -n "$pane" && test "$pane" != null && test "$pane" != "$source_pane"; } || { echo "ERROR: herdr $where creation failed" >&2; exit 1; }
 
 fail() {
   echo "ERROR: $1 (the new $where is left open for inspection)" >&2
@@ -569,6 +566,7 @@ fi
 # it locally with /fork before any rename or notice is sent.
 if [ "$kind" = agy ]; then
   herdr agent prompt "$name" /fork >/dev/null || fail "forking the Antigravity conversation failed"
+  confirm_agy_branch "$pane"
 fi
 
 # A fork starts with its parent's title. Antigravity, Claude, Codex and OpenCode
@@ -577,8 +575,9 @@ if [ -n "$title" ] && [ "$kind" != pi ]; then
   herdr agent prompt "$name" "/rename $title" >/dev/null || fail "setting the fork's title failed"
 fi
 
-herdr agent prompt "$name" "$(notice_for "$name")" >/dev/null || fail "submitting the fork notice failed; do not resend"
+herdr agent prompt "$name" "$notice" >/dev/null || fail "submitting the fork notice failed; do not resend"
 
+verify_delivery "$pane"
 echo "Forked $label session $sid into a new $where (pane $pane) as herdr agent $name, in $PWD."
 echo "The fork was told it is a fork and that the original continues in pane $source_pane."
 echo "Focus stayed here; switch with herdr's focus controls."

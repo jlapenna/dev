@@ -6,6 +6,10 @@ import subprocess
 import tempfile
 import time
 
+import sys
+sys.dont_write_bytecode = True
+from fork_records import opencode_session
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'bin/agent-fork'
 PANE = {'pane_id': 'wE:p7', 'workspace_id': 'wE', 'agent': 'codex',
@@ -13,12 +17,20 @@ PANE = {'pane_id': 'wE:p7', 'workspace_id': 'wE', 'agent': 'codex',
 MOCK = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+from fork_records import accept
 args = sys.argv[1:]
 with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps(args) + '\\n')
 pane = json.loads(Path(os.environ['PANE_FIXTURE']).read_text())['result']['pane']
-if args[:2] == ['pane', 'get']:
+if args[:2] == ['agent', 'prompt']:
+    accept(args[-1])
+elif args[:2] == ['pane', 'get']:
+    if args[2] == 'wE:pNEW':
+        pane['agent_session'] = {'value': 'ses_child'}
     print(json.dumps({'result': {'pane': pane}}))
+elif args[:2] == ['pane', 'read']:
+    print('Forked conversation.')
+    print('To go back, use: /resume parent-session')
 elif args[:2] == ['agent', 'list']:
     print(json.dumps({'result': {'agents': [pane]}}))
 elif args[:2] == ['tab', 'create']:
@@ -59,7 +71,12 @@ def run(topology, inherited, missing=False, title=None, taken=None, kind=None,
                    HERDR_WORKSPACE_ID=inherited.split(':')[0],
                    PANE_FIXTURE=str(fixture), CALL_LOG=str(log),
                    AGENT_EXIT_DELAY='0')
+        env.update(HOME=str(d), PYTHONPATH=str(ROOT / 'tests'), PYTHONDONTWRITEBYTECODE='1',
+                   AGENT_FORK_RECEIPT_TIMEOUT='0')
         env.update(extra_env)
+        if kind == 'opencode':
+            opencode_session(d, 'ses_parent' if session_ids else 'parent-session',
+                             'ses_child' if session_ids else None)
         argv = ['bash', str(SCRIPT), topology] + ([title] if title is not None else [])
         argv.extend(session_ids)
         result = subprocess.run(argv, env=env,
@@ -159,6 +176,7 @@ print('PASS: exit stands down when the session is busy again')
 HC_MOCK = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+from fork_records import accept
 args = sys.argv[1:]
 with open(os.environ['CALL_LOG'], 'a') as f:
     f.write(json.dumps(args) + '\\n')
@@ -175,17 +193,13 @@ if args[:1] == ['get']:
         state.write_text(str(n + 1))
         if n < int(os.environ.get('HC_WORKING_GETS', '0')):
             term = dict(term, status={'app': 'codex', 'state': 'working'})
-    # Model an agent still booting in t99: the first HC_BOOT_GETS reads report
-    # status=None before it settles to idle.
-    elif args[1] == 't99':
-        state = Path(os.environ['CALL_LOG'] + '.boot_gets')
-        n = int(state.read_text()) if state.exists() else 0
-        state.write_text(str(n + 1))
-        if n < int(os.environ.get('HC_BOOT_GETS', '0')):
-            term = dict(term, status=None)
     print(json.dumps(term))
 elif args[:1] == ['ls']:
     print(Path(os.environ['HC_LS_FIXTURE']).read_text())
+elif args[:1] == ['read'] and args[1] == 't99':
+    if 'ANTIGRAVITY_CONVERSATION_ID' in os.environ and os.getenv('TEST_DELIVERY') != 'no-branch':
+        print('Forked conversation.')
+        print('To go back, use: /resume ' + os.environ['ANTIGRAVITY_CONVERSATION_ID'])
 elif args[:1] == ['read']:
     thread = os.environ['CODEX_THREAD_ID']
     if args[1] not in os.environ['HC_MATCHING_TERMS'].split(','):
@@ -219,6 +233,9 @@ elif args[:1] == ['connect']:
         sys.exit(1)
     # first_message is reported only when argv[0] names a template; agent-fork
     # starts the agent's own command, so real hc never reports it here.
+    accept(p['argv'][-1])
+    if os.getenv('TEST_DELIVERY') == 'lost-reply':
+        sys.exit(1)
     result = {'address': 't99', 'argv': p['argv'], 'state': 'live'}
     assert set(result) <= set(api['schemas']['RunResult']), result
     print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': result}))
@@ -235,6 +252,7 @@ elif args[:1] == ['send']:
                                     args[-2] + ' is still starting: its output has not settled'}},
                          separators=(',', ':')))
         sys.exit(1)
+    accept(args[-1])
 elif args[:1] == ['events']:
     target = args[args.index('--terminal') + 1] if '--terminal' in args else 't99'
     boot = int(os.environ.get('HC_BOOT_GETS', '0'))
@@ -306,7 +324,15 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
         # sleep. Leave room for mock process startup on a loaded host.
         if exit_status == 'idle':
             env['AGENT_EXIT_TIMEOUT'] = '12'
+        env.update(PYTHONPATH=str(ROOT / 'tests'), PYTHONDONTWRITEBYTECODE='1',
+                   AGENT_FORK_RECEIPT_TIMEOUT='0')
+        if home and kind == 'codex':
+            env['CODEX_THREAD_ID'] = 'sid-1'
         env.update(dict(extra_env))
+        if kind == 'opencode' and env.get('OPENCODE_SESSION_ID'):
+            opencode_session(env['HOME'], env['OPENCODE_SESSION_ID'])
+        if env.get('TEST_DELIVERY') == 'exited':
+            got['t99']['state'] = 'finished'
         # A child started with this env models the agent process: /proc/<pid>/
         # environ then holds exactly what the fork should inherit.
         model = None
@@ -417,7 +443,7 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp) / 'home'
     (home / '.codex' / 'sessions').mkdir(parents=True)
-    result, calls, req, _ = run_hc(title='No session', home=home)
+    result, calls, req, _ = run_hc(title='No session', home=home, extra_env={'CODEX_THREAD_ID': ''})
     assert result.returncode != 0 and 'could not resolve' in result.stderr, result.stderr
     assert req is None
     print('PASS: hc fork refuses before spawning when the session id is unresolved')
@@ -429,9 +455,8 @@ print('PASS: hc fork refuses when the terminal foreground is not a coding agent'
 
 thread = '01a26b56-0c6f-7ab0-aa7a-9cdd2249b15e'
 result, calls, req, _ = run_hc(topology='tab', title='Resumed Codex', resume_id=thread)
-assert result.returncode == 0, result.stderr
-assert thread in req['params']['argv']
-print('PASS: hc uses status and the exact resume ID without a foreground record')
+assert result.returncode != 0 and req is None
+print('PASS: hc does not trust a stale resume command after a session switch')
 
 for matching_terms, narrow in [(('t1k',), ''), (('t1k',), '1'), ((), ''), (('t1k', 't2k'), '1')]:
     result, calls, req, _ = run_hc(
@@ -457,39 +482,21 @@ with tempfile.TemporaryDirectory() as tmp:
     print('PASS: hc fork slugifies spaced and unicode titles')
 
 with tempfile.TemporaryDirectory() as tmp:
-    home = codex_home(tmp, sid='sid-1')
-    oc = home / '.local' / 'share' / 'opencode'
-    oc.mkdir(parents=True)
-    db = oc / 'opencode.db'
-    subprocess.run(['sqlite3', str(db),
-                    'create table session (id text, title text, time_created integer)'],
-                   check=True)
-    subprocess.run(['sqlite3', str(db),
-                    "insert into session values ('oc-sid-1', 't', %d)"
-                    % (int(time.time() * 1000) - 30000)], check=True)
     result, calls, req, _ = run_hc(title='Opencode fork', fg_agent='opencode',
-                                kind='opencode', home=home)
+                                   kind='opencode', home=tmp, extra_env={'OPENCODE_SESSION_ID':'ses_current'})
     assert result.returncode == 0, result.stderr
-    assert req['params']['argv'][:3] == ['opencode', '--session', 'oc-sid-1'], req['params']['argv']
+    assert req['params']['argv'][:3] == ['opencode', '--session', 'ses_current'], req['params']['argv']
     assert '--fork' in req['params']['argv'] and '--auto' in req['params']['argv']
-    assert len(req['params']['argv']) == len(req['params']['argv']), None
+    assert 'Debug task' not in ' '.join(req['params']['argv'])
     sent = next(c for c in calls if c[:1] == ['send'])
-    assert sent[1] == 't99' and 'fork of OpenCode session oc-sid-1' in sent[2], sent
+    assert sent[1] == 't99' and 'fork of OpenCode session ses_current' in sent[2], sent
     assert 'Debug task' in sent[2]
     print('PASS: hc fork sends the OpenCode notice separately because opencode takes no positional task')
 
 
 def opencode_fork(tmp, extra_env=()):
-    home = codex_home(tmp, sid='sid-1')
-    oc = home / '.local' / 'share' / 'opencode'
-    oc.mkdir(parents=True)
-    db = oc / 'opencode.db'
-    subprocess.run(['sqlite3', str(db),
-                    'create table session (id text, title text, time_created integer)'],
-                   check=True)
-    subprocess.run(['sqlite3', str(db),
-                    "insert into session values ('oc-sid-1', 't', %d)"
-                    % (int(time.time() * 1000) - 30000)], check=True)
+    home = Path(tmp)
+    extra_env = dict(extra_env, OPENCODE_SESSION_ID='ses_current')
     return run_hc(title='Opencode fork', fg_agent='opencode', kind='opencode',
                   home=home, extra_env=extra_env)
 
@@ -527,7 +534,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
                                      '--conversation', 'agy-env-sid'], req['params']['argv']
     assert ['events', '--json', '--terminal', 't99'] in calls, calls
-    assert not any(c[:2] == ['get', 't99'] for c in calls), calls
+    assert calls[-1] == ['get', 't99', '--json'], calls  # check child liveness after submission
     sends = [c for c in calls if c[:1] == ['send']]
     assert len(sends) == 4 and all(c[1:4] == ['--if', 'idle', 't99'] for c in sends), sends
     assert all(e['caller'] is None for e in send_envs), send_envs
@@ -548,10 +555,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (conv / 'agy-wal-sid.db-wal').write_bytes(b'')
     result, calls, req, _ = run_hc(topology='pane', title='Agy wal fallback',
                                    fg_agent='agy', kind='agy', home=home)
-    assert result.returncode == 0, result.stderr
-    assert req['params']['argv'] == ['agy', '--dangerously-skip-permissions',
-                                     '--conversation', 'agy-wal-sid'], req['params']['argv']
-    print('PASS: hc fork falls back to Antigravity .db-wal when ANTIGRAVITY_CONVERSATION_ID is unset')
+    assert result.returncode != 0 and req is None
+    print('PASS: hc refuses to guess an Antigravity session from a fresh WAL')
 
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp)
@@ -559,7 +564,7 @@ with tempfile.TemporaryDirectory() as tmp:
     project.mkdir(parents=True)
     (project / 'claude-parent.jsonl').touch()
     result, calls, req, _ = run_hc('tab', 'Claude review', kind='claude',
-                                    fg_agent='claude', home=home)
+                                    fg_agent='claude', home=home, extra_env={'CLAUDE_CODE_SESSION_ID':'claude-parent'})
     assert result.returncode == 0, result.stderr
     argv = req['params']['argv']
     assert argv[:-1] == ['claude', '--dangerously-skip-permissions', '--resume',
@@ -616,6 +621,31 @@ result, calls, _, sends = run_hc('exit', kind='pi', fg_agent='pi', exit_term='t9
 assert result.returncode == 0 and ['send', 't99', '/quit'] in calls, calls
 assert sends == [{'caller': None}], sends
 print('PASS: Pi exit uses the native /quit command')
+
+result, calls, _, _ = run_hc('tab', 'Do not rename', kind='agy', fg_agent='agy',
+                              extra_env={'ANTIGRAVITY_CONVERSATION_ID':'original',
+                                         'AGENT_FORK_READY_TIMEOUT':'0', 'TEST_DELIVERY':'no-branch'})
+assert result.returncode and 'Task withheld' in result.stderr, result.stderr
+assert [c[-1] for c in calls if c[0]=='send'] == ['/fork']
+print('PASS: unconfirmed Antigravity branch never receives a rename or task')
+
+for agent in ('claude', 'opencode', 'agy', 'codex'):
+    with tempfile.TemporaryDirectory() as tmp:
+        home = codex_home(tmp, sid='unrelated')
+        result, calls, req, _ = run_hc('tab', kind=agent, fg_agent=agent, home=home,
+                                       extra_env={'CODEX_THREAD_ID': ''})
+        assert result.returncode != 0 and req is None, agent
+result, calls = run('tab', 'wE:p7', extra_env={'CODEX_THREAD_ID':'other-session'})
+assert result.returncode and len(calls) == 1, calls
+print('PASS: missing and conflicting identities stop before creating a destination')
+
+for mode in ('missing', 'duplicate', 'partial', 'parent', 'exited', 'lost-reply'):
+    result, calls, _, _ = run_hc('tab', 'Repeated task', extra_env={
+        'TEST_DELIVERY': mode, 'CODEX_THREAD_ID': 'exact-parent'})
+    assert result.returncode != 0 and 'Forked' not in result.stdout, (mode, result)
+    assert sum(c[0] == 'connect' for c in calls) == 1, (mode, calls)
+    assert not any(c[0] == 'send' for c in calls), calls
+print('PASS: ambiguous launch, wrong child, duplicate, partial or missing task and early exit never retry')
 
 # agent-fork exit runs mid-turn, so the first status read says working.
 result, calls, req, _ = run_hc('exit', exit_term='t99', exit_status='idle',

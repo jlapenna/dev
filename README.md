@@ -22,7 +22,7 @@ model recipes, and deployment procedures belong to the consuming environment.
 ## Session-fork helper
 
 The fork skills use [bin/agent-fork](bin/agent-fork). Put `bin` on your `PATH`,
-or install that executable into a directory already on it. It requires Bash,
+or install it with its sibling `fork-receipt.py`. It requires Bash, Python 3,
 `jq`, and the corresponding Antigravity, Claude Code, Codex, OpenCode, or Pi executable. On the
 older Herdr multiplexer it also requires `herdr`; inside a herdr-core terminal
 (`hc`, `HC_TERMINAL_ID` set) it uses `hc` and resolves the session from the
@@ -40,6 +40,21 @@ after a workspace move, and starts a separate fork. Background forks launch
 with the corresponding agent's unattended permission flags; use it only in
 an environment where that execution mode is authorized. A failed startup leaves
 the new pane open for inspection and returns the actual failure.
+
+Forks use the caller's live session ID. On herdr-core the sources are
+`CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, `ANTIGRAVITY_CONVERSATION_ID`,
+`OPENCODE_SESSION_ID` (or the OpenCode command hook), and Pi's saved
+session. Classic Herdr also supplies a pane session record. Missing or
+conflicting identities stop the launch. A nearby session in the same
+directory is never a substitute.
+
+Success requires a live child and one complete copy of the launch notice
+in a distinct session's user input. A unique reference distinguishes repeat
+requests for identical work. The helper reads local agent records for up to
+60 seconds after submission and prints the child ID. This confirms input
+delivery, not completion of the task. If creation or delivery is uncertain,
+inspect the named destination before taking any further action. The helper
+does not repeat an ambiguous launch or submission.
 
 In Pi, run `/skill:fork-tab Investigate the cache misses` or use
 `/skill:fork-pane` for a split. Use a saved session and a Pi version that
