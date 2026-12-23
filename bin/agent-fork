@@ -472,29 +472,55 @@ if [ "$backend" = hc ]; then
       done
     }
     if [ "$kind" = agy ]; then
-      # Wait until Antigravity reports idle; hc wait returns while status is
-      # still null during startup, and typing before the TUI is ready drops
-      # /fork. Unset HC_TERMINAL_ID so hc does not wrap slash commands in
-      # <hc from="...">, which agy would submit to the parent conversation.
-      deadline=$((SECONDS + ${AGENT_FORK_READY_TIMEOUT:-60}))
-      while true; do
-        term_json=$(hc get "$term" --json 2>/dev/null || true)
-        term_state=$(jq -r '.state // ""' <<<"$term_json" 2>/dev/null || true)
-        agent_state=$(jq -r '(.status | if type == "object" then .state else . end) // ""' <<<"$term_json" 2>/dev/null || true)
-        [ "$agent_state" = idle ] && break
-        if [ "$term_state" = finished ]; then
-          echo "ERROR: Antigravity exited before becoming ready in terminal $term" >&2
-          exit 1
-        fi
-        if hc read "$term" --lines 30 2>/dev/null | grep -qiE "trust this (folder|directory)"; then
-          hc keys "$term" down enter >/dev/null
-        fi
-        if [ "$SECONDS" -ge "$deadline" ]; then
-          echo "ERROR: Antigravity did not become idle in terminal $term within ${AGENT_FORK_READY_TIMEOUT:-60}s" >&2
-          exit 1
-        fi
-        sleep "${AGENT_FORK_READY_POLL:-1}"
+      # Wait until Antigravity reports idle via hc's event stream (no polling);
+      # hc wait returns while status is still null during startup, and typing
+      # before the TUI is ready drops /fork. Unset HC_TERMINAL_ID so hc does
+      # not wrap slash commands in <hc from="...">, which agy would submit to
+      # the parent conversation.
+      ready_state=""
+      exec {ev_fd}< <(timeout "${AGENT_FORK_READY_TIMEOUT:-60}" hc events --json --terminal "$term" 2>/dev/null || true)
+      ev_pid=$!
+      while IFS= read -r -u "$ev_fd" line; do
+        ev=$(jq -r --arg t "$term" '
+          if has("terminals") then
+            ((.terminals[] | select(.address == $t)) // {}) |
+            if .state == "finished" then "finished"
+            elif ((.status | if type == "object" then .state else . end) // "") == "idle" then "idle"
+            elif ((.status | if type == "object" then .state else . end) // "") == "blocked" then "blocked"
+            else "" end
+          elif .method == "event" and (.params.terminal // "") == $t then
+            if (.params.type == "finished" or .params.type == "removed" or .params.type == "lost") then "finished"
+            elif .params.type == "status" then
+              ((.params.data.status | if type == "object" then .state else . end) // "")
+            else "" end
+          else "" end
+        ' <<<"$line" 2>/dev/null || true)
+        case "$ev" in
+          idle)
+            ready_state=idle
+            break
+            ;;
+          finished)
+            ready_state=finished
+            break
+            ;;
+          blocked)
+            if hc read "$term" --lines 30 2>/dev/null | grep -qiE "trust this (folder|directory)"; then
+              hc keys "$term" down enter >/dev/null
+            fi
+            ;;
+        esac
       done
+      kill "$ev_pid" 2>/dev/null || true
+      wait "$ev_pid" 2>/dev/null || true
+      exec {ev_fd}<&-
+      if [ "$ready_state" = finished ]; then
+        echo "ERROR: Antigravity exited before becoming ready in terminal $term" >&2
+        exit 1
+      elif [ "$ready_state" != idle ]; then
+        echo "ERROR: Antigravity did not become idle in terminal $term within ${AGENT_FORK_READY_TIMEOUT:-60}s" >&2
+        exit 1
+      fi
       # Antigravity resumes the original conversation via --conversation and
       # branches it locally with /fork before any rename or notice is sent.
       hc_send_retry /fork "/fork command" yes
