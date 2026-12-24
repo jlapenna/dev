@@ -21,6 +21,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=skills/revive-tmux-session/scripts/tmux-processes.sh
+source "$SCRIPT_DIR/tmux-processes.sh"
 # The transcript parser is shared with, and owned by, the takeover skill.
 TRANSCRIPTS="$SCRIPT_DIR/../../takeover/scripts/transcripts.py"
 
@@ -29,50 +31,6 @@ FILTER="${2:-}"
 MMIN=$(( HOURS * 60 ))
 NOW=$(date +%s)
 FRESH_GUARD=90  # skip files written within the last N seconds -- could still be a live write in flight
-
-# ---- same tmux-tracking helpers as find-orphans.sh ----
-live_panes() {
-  tmux list-panes -a -F '#{pane_pid}' 2>/dev/null || true
-}
-
-is_tracked_by_tmux() {
-  local pid="$1" panes="$2" cur="$1" ppid
-  while [ -n "$cur" ] && [ "$cur" != "1" ]; do
-    if grep -qx "$cur" <<<"$panes"; then
-      return 0
-    fi
-    ppid=$(awk '/^PPid:/{print $2}' "/proc/$cur/status" 2>/dev/null) || return 1
-    [ -n "$ppid" ] || return 1
-    cur="$ppid"
-  done
-  return 1
-}
-
-cli_kind() {
-  local -n _args="$1"
-  [ "${#_args[@]}" -ge 1 ] || { echo ""; return; }
-  local a0 a1
-  a0=$(basename -- "${_args[0]}")
-  if [ "$a0" = "claude" ]; then
-    echo "claude"
-  elif [ "$a0" = "node" ] && [ "${#_args[@]}" -ge 2 ]; then
-    a1=$(basename -- "${_args[1]}")
-    if [[ "$a1" =~ ^codex(\.js)?$ ]]; then echo "codex"; else echo ""; fi
-  elif [ "$a0" = "codex" ]; then
-    echo "codex"
-  else
-    echo ""
-  fi
-}
-
-codex_offset() {
-  local -n _args="$1"
-  if [ "$(basename -- "${_args[0]}")" = "node" ]; then
-    echo 2
-  else
-    echo 1
-  fi
-}
 
 is_in() {
   local needle="$1"; shift
