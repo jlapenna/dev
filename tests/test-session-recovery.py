@@ -135,6 +135,25 @@ check('Claude compaction header does not hide cwd', rows[0][3] == str(RECORDED),
 check('first Codex meta excludes subagent despite replayed parent', rows[3][2] == subid and rows[3][4] == 'no' and rows[3][7] == topid, repr(rows[3]))
 check('completed ordinary function call classified completed', rows[2][8] == 'completed', repr(rows[2]))
 
+tool_use = cm('assistant', [{'type': 'text', 'text': 'Checking'}, {'type': 'tool_use'}])
+tool_result = cm('user', [{'type': 'tool_result', 'content': 'ok'}])
+interrupted = cm('user', [{'type': 'tool_result'}, {'type': 'text', 'text': '[Request interrupted by user]'}])
+for messages, expected in [
+    ([], 'unknown'),
+    ([tool_use], 'ended mid tool-call (no result) -- possibly killed'),
+    ([tool_use, tool_result], 'idle (tool result delivered, no reply yet) -- possibly killed'),
+    ([tool_use, interrupted], 'interrupted by user'),
+    ([tool_use, tool_result, cm('assistant', 'Done')], 'idle (assistant replied, nothing pending)'),
+    ([tool_use, cm('user', 'Continue')], 'idle (user prompt sent, no reply yet) -- possibly killed'),
+]:
+    transcript = write_jsonl(OUT / 'ending.jsonl', messages + [{'type': 'summary'}])
+    res = run([sys.executable, TAKE / 'transcripts.py', 'meta', transcript])
+    check('last Claude message determines ending: ' + expected,
+          res.returncode == 0 and res.stdout.rstrip('\n').split('\x1f')[-1] == expected, res.stdout + res.stderr)
+res = run([sys.executable, TAKE / 'transcripts.py', 'meta', '--fast', claude])
+check('fast metadata preserves identity and skips classification',
+      res.stdout.rstrip('\n').split('\x1f') == rows[0][:8] + [''], res.stdout + res.stderr)
+
 customid = '34567890-3333-4333-8333-333333333333'
 custom = write_jsonl(codex_path(customid), [meta(customid),
     {'type': 'response_item', 'payload': {'type': 'custom_tool_call', 'call_id': 'custom-a', 'name': 'apply_patch', 'input': 'fixture'}},

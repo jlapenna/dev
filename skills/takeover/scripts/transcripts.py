@@ -96,6 +96,31 @@ def locate(kind, session_id, cwd=None):
 
 # ---- identity and end state (revive-tmux-session) ----
 
+def claude_ending(role, content):
+    text = content if isinstance(content, str) else None
+    has_tool_use = has_tool_result = False
+    if isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            has_tool_use |= kind == "tool_use"
+            has_tool_result |= kind == "tool_result"
+            if kind == "text" and text is None:
+                text = block.get("text")
+    if role == "assistant":
+        if has_tool_use:
+            return "ended mid tool-call (no result) -- possibly killed"
+        return "idle (assistant replied, nothing pending)"
+    if role == "user":
+        if text and "Request interrupted by user" in text:
+            return "interrupted by user"
+        if has_tool_result:
+            return "idle (tool result delivered, no reply yet) -- possibly killed"
+        return "idle (user prompt sent, no reply yet) -- possibly killed"
+    return "unknown"
+
+
 def claude_identity(path, fast):
     base = os.path.basename(path)
     parent_dir = os.path.basename(os.path.dirname(path))
@@ -105,47 +130,21 @@ def claude_identity(path, fast):
              # Subagents are keyed by the PARENT session id in the grandparent dir.
              "parent_id": os.path.basename(os.path.dirname(os.path.dirname(path)))
              if parent_dir == "subagents" else ""}
-    last = None  # (role, text, has_tool_use, has_tool_result)
+    last_role = last_content = None
     for i, d in enumerate(records(path)):
         if fast and (i >= CLAUDE_SCAN_LINES or (ident["cwd"] and ident["start"] is not None)):
             break
         if not ident["cwd"] and isinstance(d.get("cwd"), str) and d["cwd"].startswith("/"):
             ident["cwd"] = d["cwd"]
-        if ident["start"] is None and parse_iso(d.get("timestamp")) is not None:
-            ident["timestamp"], ident["start"] = d["timestamp"], parse_iso(d["timestamp"])
+        if ident["start"] is None and (start := parse_iso(d.get("timestamp"))) is not None:
+            ident["timestamp"], ident["start"] = d["timestamp"], start
         if is_sub and d.get("agentId"):
             ident["agent_id"] = d["agentId"]
-        if fast or d.get("type") not in ("user", "assistant"):
-            continue
-        msg = d.get("message") or {}
-        content = msg.get("content")
-        text, has_tool_use, has_tool_result = None, False, False
-        if isinstance(content, str):
-            text = content
-        elif isinstance(content, list):
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                bt = block.get("type")
-                has_tool_use |= bt == "tool_use"
-                has_tool_result |= bt == "tool_result"
-                if bt == "text" and text is None:
-                    text = block.get("text")
-        last = (msg.get("role"), text, has_tool_use, has_tool_result)
+        if not fast and d.get("type") in ("user", "assistant"):
+            msg = d.get("message") or {}
+            last_role, last_content = msg.get("role"), msg.get("content")
     if not fast:
-        ident["classification"] = "unknown"
-        if last:
-            role, text, has_tool_use, has_tool_result = last
-            if role == "user" and text and "Request interrupted by user" in text:
-                ident["classification"] = "interrupted by user"
-            elif role == "assistant" and has_tool_use:
-                ident["classification"] = "ended mid tool-call (no result) -- possibly killed"
-            elif role == "assistant":
-                ident["classification"] = "idle (assistant replied, nothing pending)"
-            elif role == "user" and has_tool_result:
-                ident["classification"] = "idle (tool result delivered, no reply yet) -- possibly killed"
-            elif role == "user":
-                ident["classification"] = "idle (user prompt sent, no reply yet) -- possibly killed"
+        ident["classification"] = claude_ending(last_role, last_content)
     return ident
 
 
