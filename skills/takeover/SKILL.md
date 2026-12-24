@@ -34,6 +34,7 @@ file(s) and harness. The stores it knows:
 
 | Harness | Sessions live at |
 | --- | --- |
+| Antigravity | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` |
 | Claude Code | `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` |
 | Claude subagent | `~/.claude/projects/<cwd-slug>/<parent-session-id>/subagents/agent-<hash>.jsonl` (its `sessionId` is the parent) |
 | Codex CLI | `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread-id>.jsonl` |
@@ -188,8 +189,8 @@ take the tasks on yourself in the spawning session.
 ## Bundled files
 
 - `scripts/find-session.sh` — descriptor to transcript path and harness.
-- `scripts/extract-transcript.py` — condensed extract for Claude, Codex and
-  OpenCode transcripts; `--since`, `--last`, `--out`.
+- `scripts/extract-transcript.py` — condensed extract for Antigravity, Claude,
+  Codex and OpenCode transcripts; `--since`, `--last`, `--out`.
 - `scripts/transcripts.py` — the shared transcript locator and parser;
   revive-tmux-session uses it too.
 - `references/brief-template.md` — the brief layout above.

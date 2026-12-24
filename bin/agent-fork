@@ -221,21 +221,18 @@ case "$kind" in
     label=Antigravity
     bin=agy
     args=(--dangerously-skip-permissions --conversation "$sid")
-    extra=""
     task_arg=no  # agy takes no positional task and branches with /fork via `hc send`
     ;;
   claude)
     label=Claude
     bin=claude
     args=(--dangerously-skip-permissions --resume "$sid" --fork-session)
-    extra=""
     task_arg=yes
     ;;
   codex)
     label=Codex
     bin=codex
     args=(fork --dangerously-bypass-approvals-and-sandbox "$sid")
-    extra=""
     task_arg=yes
     ;;
   pi)
@@ -248,7 +245,6 @@ case "$kind" in
       args+=(--model "$PI_MODEL")
     fi
     [ -z "${PI_REASONING_LEVEL:-}" ] || args+=(--thinking "$PI_REASONING_LEVEL")
-    extra=""
     task_arg=yes
     ;;
   opencode)
@@ -259,7 +255,6 @@ case "$kind" in
     else
       args=(--session "$sid" --fork --auto)
     fi
-    extra=""
     task_arg=no  # opencode takes no positional task; its notice goes in with `hc send`
     ;;
   *)
@@ -303,7 +298,7 @@ reference=$(python3 -c 'import uuid; print(uuid.uuid4())')
 notice_for() {
   cat <<EOF
 You are a fork of $label session $sid, created with fork-$where. Everything in your history above was copied from that original conversation, which continues separately in herdr $place $place_id. Fork reference: $reference. You are now the divergent branch:
-- Treat shared history as context, not live state; the original kept acting on the world after the copy point, so re-verify files, git state, and processes before relying on them.${extra}
+- Treat shared history as context, not live state; the original kept acting on the world after the copy point, so re-verify files, git state, and processes before relying on them.
 - Do not edit the original session; work only in this fork.
 $(
   if [ -n "$title" ]; then
@@ -442,7 +437,7 @@ if [ "$backend" = hc ]; then
     # A trust dialog or a slow start can drop the first message; read before
     # deciding, then send once readiness is confirmed.
     hc wait "$term" --timeout 60 >/dev/null || true
-    if hc read "$term" --lines 30 2>/dev/null | grep -qiE "trust this (folder|directory)"; then
+    if grep -qiE "trust this (folder|directory)" < <(hc read "$term" --lines 30 2>/dev/null); then
       hc keys "$term" down enter >/dev/null
       hc wait "$term" --timeout 60 >/dev/null || true
     fi
@@ -500,7 +495,7 @@ if [ "$backend" = hc ]; then
             break
             ;;
           blocked)
-            if hc read "$term" --lines 30 2>/dev/null | grep -qiE "trust this (folder|directory)"; then
+            if grep -qiE "trust this (folder|directory)" < <(hc read "$term" --lines 30 2>/dev/null); then
               hc keys "$term" down enter >/dev/null
             fi
             ;;
@@ -554,7 +549,7 @@ fail() {
 if ! herdr agent start "$name" --kind "$kind" --pane "$pane" --timeout 90000 -- "${args[@]}" >/dev/null; then
   # A never-trusted directory shows a trust dialog first. This is the same
   # directory the parent session already works in.
-  if herdr pane read "$pane" --source recent --lines 30 | grep -qiE "trust this (folder|directory)"; then
+  if grep -qiE "trust this (folder|directory)" < <(herdr pane read "$pane" --source recent --lines 30); then
     herdr pane send-keys "$pane" down enter >/dev/null
     herdr agent wait "$name" --until idle --timeout 60000 >/dev/null || fail "fork did not become ready"
   else

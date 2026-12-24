@@ -55,7 +55,7 @@ fi
 if [ "$KIND" = "claude" ]; then
   RELAUNCH=("${ARGS[@]}")
 
-  if printf '%s\n' "${RELAUNCH[@]}" | grep -qx -- '--resume'; then
+  if grep -qx -- '--resume' < <(printf '%s\n' "${RELAUNCH[@]}"); then
     echo "Original argv includes --resume: the new pane will continue that transcript."
   else
     correlate_log=$(mktemp)
@@ -113,7 +113,7 @@ if [ "$KIND" = "claude" ]; then
 else
   DANGEROUS_FLAG="--dangerously-bypass-approvals-and-sandbox"
 fi
-if ! printf '%s\n' "${RELAUNCH[@]}" | grep -Fqx -- "$DANGEROUS_FLAG"; then
+if ! grep -Fqx -- "$DANGEROUS_FLAG" < <(printf '%s\n' "${RELAUNCH[@]}"); then
   RELAUNCH+=("$DANGEROUS_FLAG")
 fi
 
