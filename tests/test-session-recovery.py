@@ -2,7 +2,6 @@
 """Fixture-only contract checks. Never inspect processes or contact tmux."""
 import atexit
 import tempfile
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -97,27 +96,22 @@ top = write_jsonl(codex_path(topid), [meta(topid),
 sub = write_jsonl(codex_path(subid), [meta(subid, 'subagent', source={'subagent': {'thread_spawn': {'parent_thread_id': topid}}}), meta(topid)])
 
 checks = []
-commands = []
-def run(label, args):
-    result = subprocess.run([str(a) for a in args], env=env, cwd=ROOT, text=True, capture_output=True, timeout=15)
-    commands.append({'label': label, 'argv': [str(a) for a in args], 'returncode': result.returncode,
-                     'stdout': result.stdout, 'stderr': result.stderr})
-    (OUT / (label + '.txt')).write_text('exit=' + str(result.returncode) + '\nSTDOUT\n' + result.stdout + '\nSTDERR\n' + result.stderr)
-    return result
+def run(args):
+    return subprocess.run([str(a) for a in args], env=env, cwd=ROOT, text=True, capture_output=True, timeout=15)
 
 def check(label, passed, detail):
     checks.append({'label': label, 'passed': bool(passed), 'detail': detail})
 
 TAKE = TREE / 'skills/takeover/scripts'
 REV = TREE / 'skills/revive-tmux-session/scripts'
-res = run('resolve-parent', ['bash', TAKE / 'find-session.sh', 'fixture-claude'])
+res = run(['bash', TAKE / 'find-session.sh', 'fixture-claude'])
 check('resolve parent and nested child', res.returncode == 0 and str(claude) in res.stdout and str(subclaude) in res.stdout, res.stdout)
-res = run('extract-claude', [sys.executable, TAKE / 'extract-transcript.py', claude, '--out', OUT / 'claude-extract.txt'])
+res = run([sys.executable, TAKE / 'extract-transcript.py', claude, '--out', OUT / 'claude-extract.txt'])
 extract = (OUT / 'claude-extract.txt').read_text()
 check('human corrections and peer evidence preserved; harness noise removed', 'No, keep JSON export' in extract and 'Sender: peer' in extract and '# AGENTS.md' not in extract, extract[:500])
-res = run('extract-claude-child', [sys.executable, TAKE / 'extract-transcript.py', subclaude])
+res = run([sys.executable, TAKE / 'extract-transcript.py', subclaude])
 check('Claude child identity and parent retained', '"id": "abc123"' in res.stdout and '"parent_session": "fixture-claude"' in res.stdout, res.stdout[:500])
-res = run('extract-codex', [sys.executable, TAKE / 'extract-transcript.py', top])
+res = run([sys.executable, TAKE / 'extract-transcript.py', top])
 check('Codex task and call result retained', 'Continue issue #4821' in res.stdout and 'passed' in res.stdout, res.stdout[:500])
 agyid = '45678901-4444-4444-8444-444444444444'
 agy = write_jsonl(HOME / '.gemini/antigravity-cli/brain' / agyid / '.system_generated/logs/transcript.jsonl', [
@@ -129,12 +123,12 @@ agy = write_jsonl(HOME / '.gemini/antigravity-cli/brain' / agyid / '.system_gene
     {'step_index': 2, 'source': 'MODEL', 'type': 'GENERIC', 'status': 'DONE',
      'created_at': '2026-11-01T10:01:05Z', 'content': 'File read ok.'},
 ])
-res = run('resolve-agy', ['bash', TAKE / 'find-session.sh', agyid[:8]])
+res = run(['bash', TAKE / 'find-session.sh', agyid[:8]])
 check('resolve Antigravity session by prefix', res.returncode == 0 and f'agy\t{agyid}\t{agy}' in res.stdout, res.stdout)
-res = run('extract-agy', [sys.executable, TAKE / 'extract-transcript.py', agy])
+res = run([sys.executable, TAKE / 'extract-transcript.py', agy])
 check('Antigravity task and tool call retained', 'Fix agy title sync in Herdr.' in res.stdout and 'CALL read_file' in res.stdout, res.stdout[:500])
 
-res = run('metadata-batch', [sys.executable, TAKE / 'transcripts.py', 'meta', claude, subclaude, top, sub])
+res = run([sys.executable, TAKE / 'transcripts.py', 'meta', claude, subclaude, top, sub])
 rows = [line.split('\x1f') for line in res.stdout.splitlines()]
 check('metadata row has nine fields with empty parent preserved', len(rows) == 4 and all(len(r) == 9 for r in rows) and rows[2][7] == '', repr(rows))
 check('Claude compaction header does not hide cwd', rows[0][3] == str(RECORDED), repr(rows[0]))
@@ -147,31 +141,29 @@ custom = write_jsonl(codex_path(customid), [meta(customid),
     {'type': 'response_item', 'payload': {'type': 'custom_tool_call_output', 'call_id': 'custom-a', 'output': 'Success'}},
     {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Patch applied.'}]}},
 ])
-res = run('custom-call-completed', [sys.executable, TAKE / 'transcripts.py', 'meta', custom])
+res = run([sys.executable, TAKE / 'transcripts.py', 'meta', custom])
 check('completed custom call must not be classified cut off', 'ended mid tool-call' not in res.stdout, res.stdout)
 
-res = run('locate-claude', [sys.executable, TAKE / 'transcripts.py', 'locate', 'claude', 'fixture-claude', RECORDED])
+res = run([sys.executable, TAKE / 'transcripts.py', 'locate', 'claude', 'fixture-claude', RECORDED])
 check('shared locator maps Claude id and cwd to its transcript', res.returncode == 0 and res.stdout.strip() == str(claude), res.stdout + res.stderr)
 
-res = run('infer-string-claude', [sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-claude', RECORDED])
+res = run([sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-claude', RECORDED])
 check('plain string Claude task uniquely infers matching worktree', res.returncode == 0 and res.stdout.strip() == str(LINKED), res.stdout + res.stderr)
 array = write_jsonl(claude_path('fixture-array'), [cm('user', [{'type': 'text', 'text': 'Finish issue #4821 export validation.'}], sid='fixture-array')])
-res = run('infer-array-claude', [sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-array', RECORDED])
+res = run([sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-array', RECORDED])
 check('Claude text block task infers same matching worktree', res.returncode == 0 and res.stdout.strip() == str(LINKED), 'exit=' + str(res.returncode) + ' ' + res.stdout + res.stderr)
 write_jsonl(claude_path('fixture-linked', LINKED), [cm('user', 'Earlier task was issue #5932 search; now continue existing worktree.', sid='fixture-linked', cwd=LINKED)])
-res = run('infer-recorded-linked', [sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-linked', LINKED])
+res = run([sys.executable, REV / 'infer-worktree.py', 'claude', 'fixture-linked', LINKED])
 check('already-linked recorded cwd remains authoritative', res.returncode == 0 and res.stdout.strip() == str(LINKED), 'exit=' + str(res.returncode) + ' ' + res.stdout + res.stderr)
 
-res = run('revive-child-refused', ['bash', REV / 'revive-dead.sh', 'codex', subid, RECORDED])
+res = run(['bash', REV / 'revive-dead.sh', 'codex', subid, RECORDED])
 check('dead child refused before tmux launch', res.returncode == 1 and 'sub-agent/non-interactive' in res.stderr, res.stderr)
-res = run('revive-top-mocked', ['bash', REV / 'revive-dead.sh', 'codex', topid, RECORDED, 'fixture-export'])
+res = run(['bash', REV / 'revive-dead.sh', 'codex', topid, RECORDED, 'fixture-export'])
 calls = [json.loads(line) for line in (ROOT / 'mock-calls.jsonl').read_text().splitlines()]
 tmux_calls = [c for c in calls if c['command'] == 'tmux']
 check('mocked top-level revive launches exact id and inferred worktree', res.returncode == 0 and len(tmux_calls) == 1 and str(LINKED) in tmux_calls[0]['argv'] and ('codex resume ' + topid) in tmux_calls[0]['argv'][-1], repr(tmux_calls))
 check('no real CLI or Herdr invoked', not any(c['command'] in ('claude', 'codex', 'herdr') for c in calls), repr(calls))
 
-(ROOT / 'commands.json').write_text(json.dumps(commands, indent=2) + '\n')
-(ROOT / 'checks.json').write_text(json.dumps(checks, indent=2) + '\n')
 for item in checks:
     print(('PASS ' if item['passed'] else 'FAIL ') + item['label'])
 print(str(sum(c['passed'] for c in checks)) + '/' + str(len(checks)) + ' passed')

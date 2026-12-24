@@ -318,7 +318,7 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                    AGENT_EXIT_DELAY='0', HOME=str(home or d),
                    HC_API_FIXTURE=str(Path(__file__).parent / 'fixtures' / 'hc-api.json'),
                    AGENT_FORK_SEND_RETRY_SECONDS='0', AGENT_EXIT_TIMEOUT='3',
-                   AGENT_FORK_READY_POLL='0', AGENT_FORK_READY_TIMEOUT='5',
+                   AGENT_FORK_READY_TIMEOUT='5',
                    HC_EXIT_TERM=exit_term or '')
         # Two early returns from hc wait already cost two full seconds of
         # sleep. Leave room for mock process startup on a loaded host.

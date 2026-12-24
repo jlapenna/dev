@@ -106,7 +106,7 @@ for pid_dir in /proc/[0-9]*; do
   echo "  cwd: $cwd"
   echo "  cmd: $full_cmd"
   if [ "$kind" = "claude" ]; then
-    if printf '%s\n' "${ARGS[@]}" | grep -qx -- '--resume'; then
+    if grep -qx -- '--resume' < <(printf '%s\n' "${ARGS[@]}"); then
       echo "  note: already has --resume — reviving with the same flags will continue this transcript."
     else
       echo "  note: no --resume flag — reviving with the same flags starts a NEW session, not a continuation of this one."

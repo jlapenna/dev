@@ -114,7 +114,7 @@ Development checks require Python 3, Bash, `jq`, `uv`, and the public
 [repo-tools](https://github.com/jlapenna/repo-tools) commands on `PATH`.
 Run `make setup`, then `make check` before opening a pull request. Fixture tests use mocked CLIs and synthetic transcripts; they create no live
 panes, agents, or model requests.
-Model-evaluation behavioral prompts live beside the skill; generated evaluation
+Skill evaluation prompts live under `tests/skill-evals/`; generated evaluation
 runs belong outside the discoverable `skills/` tree.
 
 MIT licensed. The public repository starts from selected source files; private

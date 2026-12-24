@@ -88,7 +88,7 @@ fi
 # Revived panes run unattended often enough that prompting for permission
 # defeats the purpose of restoring them. Avoid duplicating the flag when a
 # caller has already supplied it explicitly.
-if ! printf '%s\n' "${RELAUNCH[@]}" | grep -Fqx -- "$DANGEROUS_FLAG"; then
+if ! grep -Fqx -- "$DANGEROUS_FLAG" < <(printf '%s\n' "${RELAUNCH[@]}"); then
   RELAUNCH+=("$DANGEROUS_FLAG")
 fi
 
