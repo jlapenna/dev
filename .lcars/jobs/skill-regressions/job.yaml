@@ -1,0 +1,7 @@
+version: 1
+uses: skill-regressions
+triggers:
+  manual: true
+  schedule:
+    cron: '20 11 * * 0'
+    timezone: America/Los_Angeles

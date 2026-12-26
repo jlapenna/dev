@@ -1,0 +1,14 @@
+version: 1
+uses: hindsight-dream
+triggers:
+  manual: true
+  schedule:
+    cron: '10 21 * * *'
+    timezone: America/Los_Angeles
+with:
+  claims: >-
+    commands in `bin/`, Herdr helpers, and shared skills and where they are
+    installed
+  instructions: >-
+    This repository is public: keep private repository names, hosts and
+    addresses out of commits and PRs.
