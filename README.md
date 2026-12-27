@@ -86,27 +86,17 @@ itself verify task completion or delivery to the parent.
 Bash 4+, jq, GNU readlink, setsid/nohup, and timeout (plus SSH for remote hosts).
 
 [bin/herdr-session-titles](bin/herdr-session-titles) copies Codex's session-index
-titles to matching panes in Herdr's default local session. It requires Python 3
-and Herdr, reads no conversation transcripts, rechecks session identity before
-updates, and leaves scheduling to the consuming environment. Its metadata
-producer key remains `homegit:session-title` for existing consumers.
+titles and native agent terminal titles to matching panes in classic Herdr's
+default local session (`herdr-core` tabs are titled natively by Ovis). It
+requires Python 3 and Herdr, reads no conversation transcripts, rechecks
+session identity before updates, and leaves scheduling to the consuming
+environment. Its metadata producer key remains `homegit:session-title` for
+existing consumers.
 
-With a local herdr-core (`hc`), the helper also follows Antigravity, Claude
-Code, Codex, OpenCode, and Pi session titles for standalone tabs in Ovis's
-Other terminals, including forked or slug-named `hc` terminals. Ovis otherwise
-uses the terminal address or slug name as a fixed tab name. The pane already
-shows the native title. The helper prefers `status.title` over the raw terminal
-title so status prefixes do not leak into the tab name, and falls back to
-`records` and `foreground` when an agent does not publish a root `status`. It
-records its last automatic tab label alongside `ovis.tab`, yields to manual
-`ovis.tab` names, and clears its own label when the agent exits or the terminal
-joins a workspace. It never moves terminals or edits layouts.
-
-Run `herdr-session-titles --watch core` for the herdr-core event stream, or
-`--watch herdr` for the classic default session. Each subscribes before applying
-the initial state, then blocks until changes arrive. Core heartbeats never
-trigger a scan. Restart a disconnected listener to get a fresh snapshot.
-With no arguments the command still performs one synchronization and exits.
+Run `herdr-session-titles --watch herdr` for the classic default session event
+stream. It subscribes before applying the initial state, then blocks until
+changes arrive; restart a disconnected listener to get a fresh snapshot. With
+no arguments the command performs one synchronization and exits.
 
 ## Development
 
