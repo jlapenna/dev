@@ -149,3 +149,35 @@ contributing guide or PR template.
 - Observed: single-concern PRs of about five files and one or two commits
   landed as-is, in batches, with at most one author comment. A larger PR was
   split by the maintainer.
+
+## ovis-sh/ovis
+
+Checked 2026-12-27. Documents: `CONTRIBUTING.md` and `docs/development.md`.
+
+- **Fork CI waits for a maintainer to approve the run**, and the project says
+  that approval is not a review. Every run then reads `action_required`; a
+  green rollup is only the review bot. Run the project's own checks locally
+  (`bun run check fast`) and name them in the description.
+- **One change per PR**, from `main`, squash merged, so the title is the commit
+  (`type(scope): summary`). A merge queue tests on top of `main`, so a PR need
+  not be up to date with it.
+- **No agreement to sign.** Say when code is adapted from another project.
+- CodeRabbit reviews the first push only; ask with `@coderabbitai review`
+  after later ones.
+- Questions go to the project's Discord, which is a handoff to the user.
+- Observed: outside PRs merged often until 2026-12-11 and none of them between
+  then and 2026-12-27, while the maintainer's own merged within hours. An
+  outside fix can be closed because the maintainer landed their own version:
+  compare that with the PR and offer a follow-up for what it leaves out.
+
+## herdrdev/herdr-core
+
+Checked 2026-12-27. Documents: `CONTRIBUTING.md` and `AGENTS.md`.
+
+- **Discuss bigger changes in an issue first**, and get the maintainer's
+  agreement for any change of documented behavior.
+- **Scope is strict.** Core is a terminal runtime: nothing that needs a layout,
+  and no per-agent detection or integrations.
+- **Test first**, one good test per behavior. `just check` must pass; PRs
+  target `master`, and only the maintainer releases.
+- Observed: outside PRs merge regularly, the latest seen on 2026-12-11.
