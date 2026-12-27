@@ -5,28 +5,13 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
-import shutil
 import socket
 import subprocess
 import sys
 
 
 SOURCE = "homegit:session-title"
-AUTO_TAB = "homegit.codex-tab"
 CLASSIC_AGENTS = {"agy", "claude", "codex", "opencode", "pi"}
-AUTO_TAB_APPS = CLASSIC_AGENTS | {"antigravity", "claude-code"}
-COMMAND_PREFIXES = (
-    "agy ",
-    "antigravity ",
-    "claude ",
-    "claude-code ",
-    "codex ",
-    "opencode ",
-    "pi ",
-    "/",
-    "~/",
-)
 GENERIC_TITLES = {
     "agy",
     "antigravity",
@@ -41,7 +26,6 @@ GENERIC_TITLES = {
     "π",
     "untitled",
 }
-SPINNER_PREFIX = re.compile(r"^[\u2733\u2800-\u28ff]\s+")
 
 
 def records(path):
@@ -98,149 +82,6 @@ def call(*args):
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
-def core_call(method, **params):
-    # terminal.list is local and includes titles and labels. The hc ls summary
-    # omits both and also connects to saved remote machines.
-    request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    result = subprocess.run(["hc", "connect", "--json"], input=json.dumps(request) + "\n",
-                            capture_output=True, text=True, timeout=5, check=True)
-    reply = json.loads(result.stdout)
-    if reply.get("error", {}).get("message") == "not_found" and "terminal" in params:
-        return None  # Closed between its event and the read or write.
-    if "error" in reply:
-        raise ValueError(f"hc {method}: {reply['error']['message']}")
-    return reply["result"]
-
-
-def terminal_status(terminal):
-    status = terminal.get("status")
-    if isinstance(status, dict) and status.get("app") in AUTO_TAB_APPS:
-        return status
-    child_records = terminal.get("records")
-    if isinstance(child_records, dict):
-        for record in child_records.values():
-            if isinstance(record, dict) and record.get("app") in AUTO_TAB_APPS:
-                return record
-    fg = terminal.get("foreground")
-    if isinstance(fg, dict):
-        argv = fg.get("argv") if isinstance(fg.get("argv"), list) else []
-        raw_name = fg.get("name") or (argv[0] if argv else "")
-        name = Path(str(raw_name)).name if raw_name else ""
-        if name in {"node", "nodejs"} and len(argv) > 1:
-            script = Path(str(argv[1])).name
-            if script in AUTO_TAB_APPS:
-                return {"app": script}
-        if name in AUTO_TAB_APPS:
-            return {"app": name}
-    return None
-
-
-def tab_update(terminal):
-    labels = terminal.get("labels") or {}
-    previous = labels.get(AUTO_TAB, "")
-    if labels.get("ovis.tab", "") != previous:
-        # A person named this tab. Relinquish it even if they later choose
-        # the same text as an earlier automatic title.
-        return {AUTO_TAB: ""} if previous else {}
-
-    # Only Other terminals use an address or slug name as a fixed tab name.
-    # Workspace tabs can contain splits and already follow the active pane in
-    # Ovis. Named standalone terminals (such as agent-fork tabs) keep their
-    # hc slug in `name` while `ovis.tab` follows the live session title.
-    title = ""
-    status = terminal_status(terminal)
-    if (terminal.get("state") == "live"
-            and not any(labels.get(key) for key in ("herdr.space", "herdr.tab", "where"))
-            and status is not None):
-        # Prefer status.title: Antigravity exposes the clean session title
-        # there even when terminal.title carries a status prefix. Strip
-        # leading Claude Code spinner/idle glyphs so animations do not churn.
-        title = clean(status.get("title")) or clean(terminal.get("title"))
-        title = SPINNER_PREFIX.sub("", title)
-        if title.lower() in GENERIC_TITLES or title.startswith(COMMAND_PREFIXES):
-            title = ""
-        # Ovis limits names to 80 UTF-16 code units. Drop a split surrogate.
-        title = title.encode("utf-16-le")[:160].decode("utf-16-le", "ignore").rstrip()
-    if title == previous:
-        return {}
-    return {"ovis.tab": title, AUTO_TAB: title}
-
-
-def update_core_tab(address):
-    # Recheck ownership and the latest title, including on delayed events.
-    current = core_call("terminal.get", terminal=address)
-    if current is None:
-        return
-    update = tab_update(current)
-    if current["address"] == address and current["state"] == "live" and update:
-        core_call("terminal.label", terminal=address, labels=update)
-
-
-def sync_core(terminals=None):
-    if not shutil.which("hc"):
-        return
-    if core_call("doc.get", name="herdr-app")["value"] is not None:
-        return  # The native Herdr app owns this layout.
-    if terminals is None:
-        terminals = core_call("terminal.list")["terminals"]
-    for terminal in terminals:
-        address = terminal["address"]
-        if "/" not in address and tab_update(terminal):
-            update_core_tab(address)
-
-
-def core_events(lines):
-    # hc emits the starting snapshot directly. A missed notification carries
-    # replacement state. Ignore events already covered by that snapshot.
-    known = {}
-    through = -1
-    for line in lines:
-        message = json.loads(line)
-        event = message.get("params", message)
-        if "terminals" in event:
-            known = {t["address"]: t for t in event["terminals"] if "/" not in t["address"]}
-            sync_core(known.values())
-            through = event["seq"]
-            continue
-        if message.get("method") == "missed":
-            # Reconnect if this version signals a gap without the new state.
-            raise ConnectionError("hc missed events")
-        if message.get("method") != "event" or event["seq"] <= through:
-            continue
-        address = event.get("terminal")
-        if not address or "/" in address or event.get("machine"):
-            continue
-        kind = event["type"]
-        data = event.get("data") or {}
-        if kind in {"finished", "lost", "removed"}:
-            known.pop(address, None)
-            continue
-        if kind in {"created", "restarted"}:
-            known[address] = data
-        elif kind in {"title", "labels", "status"} and address in known:
-            known[address][kind] = data.get(kind)
-            if kind == "status" and "records" in data:
-                known[address]["records"] = data.get("records")
-        else:
-            continue
-        # No RPC for our label echo, another agent's activity, or a status
-        # transition that leaves the title alone. Only current facts may write.
-        if not tab_update(known[address]):
-            continue
-        if core_call("doc.get", name="herdr-app")["value"] is None:
-            update_core_tab(address)
-
-
-def watch_core():
-    with subprocess.Popen(["hc", "events", "--json"], stdout=subprocess.PIPE,
-                          text=True) as process:
-        try:
-            core_events(process.stdout)
-        finally:
-            process.terminate()
-    raise ConnectionError("hc events disconnected")
-
-
 def sync(agents=None):
     if agents is None:
         agents = call("agent", "list")["result"]["agents"]
@@ -294,11 +135,11 @@ def watch_herdr():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    watchers = {"core": watch_core, "herdr": watch_herdr}
+    watchers = {"herdr": watch_herdr}
     parser.add_argument("--watch", choices=watchers, help="subscribe to title changes")
     args = parser.parse_args()
     failed = False
-    tasks = [watchers[args.watch]] if args.watch else [sync, sync_core]
+    tasks = [watchers[args.watch]] if args.watch else [sync]
     for publish in tasks:
         try:
             publish()
