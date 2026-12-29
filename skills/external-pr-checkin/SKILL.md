@@ -1,6 +1,6 @@
 ---
 name: external-pr-checkin
-description: Check the authenticated user's open GitHub pull requests to external projects, summarize current CI, review and merge gates, compare each PR with its project's contribution model, fix every author-side blocker during the pass (merge conflicts, failing checks, stale descriptions), address all reviewer, maintainer and bot feedback (change the code or answer it in its thread), then report what remains with its owner. Use for requests such as "check my upstream PRs", "what is blocking my external PRs?", or "what can I do to move my contributions ahead?" A pass that only reports an author-side blocker it could have fixed is incomplete.
+description: Check the authenticated user's open GitHub pull requests to external projects, summarize current CI, review and merge gates, compare each PR with its project's contribution model, fix every author-side blocker during the pass (merge conflicts, failing checks, stale descriptions), address all reviewer, maintainer and bot feedback (change the code or answer it in its thread), report what remains with its owner, then watch the PRs that stay open. Use for requests such as "check my upstream PRs", "what is blocking my external PRs?", "watch my external PRs", or "what can I do to move my contributions ahead?" A pass that only reports an author-side blocker it could have fixed is incomplete.
 ---
 
 # External PR check-in
@@ -326,5 +326,35 @@ project's commit conventions (for example, no AI attribution where it forbids
 it). Do not dismiss reviews, label, rerun restricted jobs, merge or bypass
 protection. Link each push and post in the final summary.
 
-Finish after this pass. Do not create a persistent goal, recurring job,
-background polling loop or status database, and leave no task checkout behind.
+## Watch what stays open
+
+A pass started by the user ends with a watch on every PR that is still open, so
+the session answers a review, conflict, failed check or closure when it happens.
+Do this where the environment has an event watcher, such as `lcars watch`;
+without one, say in the report that nothing is watched.
+
+1. List the watches every session on this host already holds
+   (`lcars watches --all`) and skip a PR that a live session watches. One
+   responder per PR.
+2. Watch the rest, leaving out the author's own activity:
+
+   ```bash
+   lcars watch <pr-url> --exclude-actors me
+   ```
+
+3. Name in the report each PR that could not be watched and why, and each kind
+   of event the watcher does not carry for that repository. Never report a
+   partial watch as full cover.
+4. End the turn. Leave no background command running, because some watchers hold
+   notices back while one runs.
+
+When a notice arrives, read the PR's live state, then handle that PR alone as in
+"Fix author-side blockers". Hand it to the session that owns the branch when
+there is one. A PR opened later gets its watch when it is opened. A watch ends
+when its PR merges or closes.
+
+A session that an automatic run started for named PRs, or a delegated worker,
+sets up no watch: it ends after its work, and nobody would answer.
+
+Do not create a persistent goal, recurring job, polling loop or status database,
+and leave no task checkout behind.
