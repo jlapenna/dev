@@ -152,7 +152,7 @@ contributing guide or PR template.
 
 ## ovis-sh/ovis
 
-Checked 2026-12-27. Documents: `CONTRIBUTING.md` and `docs/development.md`.
+Checked 2026-12-28. Documents: `CONTRIBUTING.md` and `docs/development.md`.
 
 - **Fork CI waits for a maintainer to approve the run**, and the project says
   that approval is not a review. Every run then reads `action_required`; a
@@ -166,13 +166,20 @@ Checked 2026-12-27. Documents: `CONTRIBUTING.md` and `docs/development.md`.
   after later ones.
 - Questions go to the project's Discord, which is a handoff to the user.
 - Observed: outside PRs merged often until 2026-12-11 and none of them between
-  then and 2026-12-27, while the maintainer's own merged within hours. An
+  then and 2026-12-28, while the maintainer's own merged within hours. An
   outside fix can be closed because the maintainer landed their own version:
   compare that with the PR and offer a follow-up for what it leaves out.
+- `main` moves by dozens of commits a day, so PRs that touch `next/` conflict
+  daily. The earlier client left `main` on 2026-12-28: a fix in `apps/host`
+  chat or terminal code reaches only the SDK and older clients unless `next/`
+  has the same bug. Say so in the description.
+- The browser tests (`next/ways/run.ts <words of a name>`, after `bun run
+  build`) time out in groups on a loaded machine. Rerun failures one at a time,
+  and on `main`, before calling them the PR's.
 
 ## herdrdev/herdr-core
 
-Checked 2026-12-27. Documents: `CONTRIBUTING.md` and `AGENTS.md`.
+Checked 2026-12-28. Documents: `CONTRIBUTING.md` and `AGENTS.md`.
 
 - **Discuss bigger changes in an issue first**, and get the maintainer's
   agreement for any change of documented behavior.
@@ -180,4 +187,5 @@ Checked 2026-12-27. Documents: `CONTRIBUTING.md` and `AGENTS.md`.
   and no per-agent detection or integrations.
 - **Test first**, one good test per behavior. `just check` must pass; PRs
   target `master`, and only the maintainer releases.
-- Observed: outside PRs merge regularly, the latest seen on 2026-12-11.
+- Observed: outside PRs merge in batches, days to weeks after opening and often
+  with no review first; four merged on 2026-12-28.
