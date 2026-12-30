@@ -69,13 +69,15 @@ elif [ "${HERDR_ENV:-}" = 1 ]; then backend=herdr
 fi
 
 # Pi can appear as the Node interpreter with its launcher in argv[1].
+hc_agent_jq='
+  (try .status.app catch null) as $app |
+  ((.foreground.name // .foreground.argv[0] // $app // "") | split("/") | last) as $raw_fg |
+  (if ($raw_fg == "node" or $raw_fg == "nodejs") and
+      ($app == "pi" or ((.foreground.argv[1] // "") | split("/") | last) == "pi")
+   then "pi" else $raw_fg // "" end) as $fg |
+'
 hc_agent() {
-  jq -r '
-    (try .status.app catch null) as $app |
-    ((.foreground.name // .foreground.argv[0] // $app // "") | split("/") | last) as $fg |
-    if ($fg == "node" or $fg == "nodejs") and
-       ($app == "pi" or ((.foreground.argv[1] // "") | split("/") | last) == "pi")
-    then "pi" else $fg // "" end'
+  jq -r "${hc_agent_jq} \$fg"
 }
 
 if [ "$where" = exit ]; then
@@ -91,14 +93,14 @@ if [ "$where" = exit ]; then
     # a message (reason "message"), while the turn is still working, so loop
     # on the status until the turn settles or the timeout passes.
     setsid -f bash -c '
-      term=$1 delay=$2 timeout=$3
+      term=$1 delay=$2 timeout=$3 poll=$5
       state() { hc get "$term" --json | jq -r "(.status | if type == \"object\" then .state else . end) // \"\""; }
       settled() { case $(state) in "" | idle | done) return 0 ;; *) return 1 ;; esac; }
       deadline=$((SECONDS + timeout))
       until settled; do
         [ "$SECONDS" -lt "$deadline" ] || exit
         hc wait "$term" --timeout 60 >/dev/null 2>&1
-        sleep 1
+        sleep "$poll"
       done
       sleep "$delay"
       settled || exit
@@ -107,7 +109,7 @@ if [ "$where" = exit ]; then
       else
         hc send "$term" /exit >/dev/null
       fi
-    ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" "${AGENT_EXIT_TIMEOUT:-1800}" "$quit" </dev/null >/dev/null 2>&1
+    ' agent-exit "$self" "${AGENT_EXIT_DELAY:-3}" "${AGENT_EXIT_TIMEOUT:-1800}" "$quit" "${AGENT_EXIT_POLL:-1}" </dev/null >/dev/null 2>&1
     echo "This session exits and terminal $self closes once the current turn ends."
     exit 0
   fi
@@ -154,7 +156,18 @@ pi_session_id() {
 case "$backend" in
   hc)
     me=$(hc get "$HC_TERMINAL_ID" --json)
-    fg=$(hc_agent <<<"$me")
+    me_fields=$(jq -r "${hc_agent_jq}"'
+      (.cwd // "") as $cwd |
+      (.foreground.pid // (if ((.argv[0] // "") | split("/") | last) == $fg
+                           then .pid else null end) // "") as $pid |
+      (.labels // {}) as $l |
+      (if ($l["herdr.space"] // "") != "" and ($l["herdr.tab"] // "") != "" then
+         ({"herdr.space": $l["herdr.space"], "herdr.tab": $l["herdr.tab"]}
+          + (if ($l["ovis.workspace"] // "") != "" then {"ovis.workspace": $l["ovis.workspace"]} else {} end)) | tojson
+       else "" end) as $labels |
+      [$fg, $cwd, ($pid | tostring), $labels] | join("\u001f")
+    ' <<<"$me")
+    IFS=$'\x1f' read -r fg cwd fg_pid pane_labels <<<"$me_fields"
     case "$fg" in
       agy | antigravity) kind=agy ;;
       claude) kind=claude ;;
@@ -166,10 +179,7 @@ case "$backend" in
         exit 1
         ;;
     esac
-    cwd=$(jq -er '.cwd' <<<"$me")
-    fg_pid=$(jq -r --arg app "$fg" '
-      .foreground.pid // (if ((.argv[0] // "") | split("/") | last) == $app
-                          then .pid else null end) // empty' <<<"$me")
+    [ -n "$cwd" ] || exit 1
     sid=""
     source_term=$HC_TERMINAL_ID
     place=terminal
@@ -179,10 +189,14 @@ case "$backend" in
     # Resolve inherited caller context before using workspace-qualified IDs: a
     # workspace move changes the live pane ID without changing the shell environment.
     caller=$(herdr pane get "$HERDR_PANE_ID")
-    kind=$(jq -r '.result.pane | .agent // .agent_session.agent // empty' <<<"$caller")
-    sid=$(jq -r '.result.pane.agent_session | select(.kind == "id") | .value // empty' <<<"$caller")
-    source_pane=$(jq -er '.result.pane.pane_id' <<<"$caller")
-    workspace=$(jq -er '.result.pane.workspace_id' <<<"$caller")
+    caller_fields=$(jq -r '.result.pane | [
+      (.agent // .agent_session.agent // ""),
+      (if .agent_session.kind == "id" then (.agent_session.value // "") else "" end),
+      (.pane_id // ""),
+      (.workspace_id // "")
+    ] | join("\u001f")' <<<"$caller")
+    IFS=$'\x1f' read -r kind sid source_pane workspace <<<"$caller_fields"
+    [ -n "$source_pane" ] && [ -n "$workspace" ] || exit 1
     source_term=$source_pane
     place=pane
     place_id=$source_pane
@@ -292,7 +306,11 @@ if [ "$kind" = opencode ]; then
   python3 "$receipt" opencode-parent "$sid" "$fork_sid" "$where"
 fi
 started=$(date +%s)
-reference=$(python3 -c 'import uuid; print(uuid.uuid4())')
+if [ -r /proc/sys/kernel/random/uuid ]; then
+  read -r reference </proc/sys/kernel/random/uuid
+else
+  reference=$(python3 -c 'import uuid; print(uuid.uuid4())')
+fi
 
 notice_for() {
   cat <<EOF
@@ -348,11 +366,14 @@ verify_delivery() {
     exit 1
   fi
   if [ "$backend" = hc ]; then
-    local live app
+    local live live_fields app live_state
     live=$(hc get "$target" --json) || live='{}'
-    app=$(hc_agent <<<"$live")
+    live_fields=$(jq -r "${hc_agent_jq}"'
+      [$fg, (.state // "")] | join("\u001f")
+    ' <<<"$live")
+    IFS=$'\x1f' read -r app live_state <<<"$live_fields"
     [ "$app" != antigravity ] || app=agy
-    if [ "$app" != "$kind" ] || ! jq -e '.state == "live"' <<<"$live" >/dev/null; then
+    if [ "$app" != "$kind" ] || [ "$live_state" != live ]; then
       echo "ERROR: task recorded in $child but $kind is no longer confirmed live in terminal $target. Do not resend." >&2
       exit 1
     fi
@@ -376,49 +397,42 @@ if [ "$backend" = hc ]; then
   # request goes over `hc connect`.
   env_in=/dev/null
   [ -n "${fg_pid:-}" ] && [ -r "/proc/$fg_pid/environ" ] && env_in=/proc/$fg_pid/environ
+  cmd_argv=("$bin" "${args[@]}")
+  [ "$task_arg" != yes ] || cmd_argv+=("$notice")
+  # Copy the caller's space and tab labels so Ovis and Herdr place a pane
+  # fork beside the caller in the same tab (a tab fork omits labels and gets
+  # its own tab right after the caller via parent).
+  labels_json=null
+  if [ "$where" = pane ] && [ -n "${pane_labels:-}" ]; then
+    labels_json=$pane_labels
+  fi
   req=$(jq -Rsc --arg caller "$HC_TERMINAL_ID" --arg cwd "$cwd" \
-    '{jsonrpc: "2.0", id: 1, method: "terminal.run", params: {
+    --argjson labels "$labels_json" \
+    '{jsonrpc: "2.0", id: 1, method: "terminal.run", params: ({
         caller: $caller, cwd: $cwd,
         outlive_parent: true,
+        argv: $ARGS.positional,
         env: (reduce split("\u0000")[] as $kv ({};
           if $kv == "" then .
           elif ($kv | test("^(HC_|(PI_SESSION_ID|PI_SESSION_FILE|CLAUDE_CODE_SESSION_ID|CODEX_THREAD_ID|ANTIGRAVITY_CONVERSATION_ID|OPENCODE_SESSION_ID)=)")) then .
           else . + {($kv | split("=") | first): ($kv | sub("^[^=]*="; ""))}
           end))
-      }}' < "$env_in")
-  if [ "$task_arg" = yes ]; then
-    req=$(jq -c '.params.argv = $ARGS.positional' --args -- \
-      "$bin" "${args[@]}" "$notice" <<<"$req")
-  else
-    req=$(jq -c '.params.argv = $ARGS.positional' --args -- \
-      "$bin" "${args[@]}" <<<"$req")
-  fi
-  if [ "$where" = pane ]; then
-    # Copy the caller's space and tab labels so Ovis and Herdr place a pane
-    # fork beside the caller in the same tab (a tab fork omits labels and gets
-    # its own tab right after the caller via parent).
-    pane_labels=$(jq -c '
-      (.labels // {}) as $l |
-      if ($l["herdr.space"] // "") != "" and ($l["herdr.tab"] // "") != "" then
-        {"herdr.space": $l["herdr.space"], "herdr.tab": $l["herdr.tab"]}
-        + (if ($l["ovis.workspace"] // "") != "" then {"ovis.workspace": $l["ovis.workspace"]} else {} end)
-      else empty end
-    ' <<<"$me")
-    if [ -n "$pane_labels" ]; then
-      req=$(jq -c --argjson labels "$pane_labels" '.params.labels = $labels' <<<"$req")
-    fi
-  fi
+      } + (if $labels != null then {labels: $labels} else {} end))}' \
+    --args -- "${cmd_argv[@]}" < "$env_in")
   created=""
   for candidate in "$name" "$name-2" "$name-3"; do
     # An empty reply or broken connection may follow a successful launch.
     # Retry only the server's explicit pre-launch name collision refusal.
     reply=$(jq -c --arg name "$candidate" '.params.name = $name' <<<"$req" |
       timeout 15 hc connect --json 2>/dev/null) || reply=""
-    reply=$(jq -Rsc '[splits("\n") | fromjson? | select(.id == 1)] | first // {}' <<<"$reply")
-    if jq -e '.error.data.kind == "name_taken"' <<<"$reply" >/dev/null; then
+    reply_fields=$(jq -Rrs '
+      ([splits("\n") | fromjson? | select(.id == 1)] | first // {}) |
+      [(.error.data.kind // ""), (.result.address // "")] | join("\u001f")
+    ' <<<"$reply")
+    IFS=$'\x1f' read -r err_kind term <<<"$reply_fields"
+    if [ "$err_kind" = name_taken ]; then
       continue
     fi
-    term=$(jq -r '.result.address // empty' <<<"$reply")
     if [ -z "$term" ] || [ "$term" = "$HC_TERMINAL_ID" ]; then
       echo "ERROR: launch unconfirmed. Inspect hc get $candidate before retrying. Do not resend." >&2
       exit 1
