@@ -152,7 +152,7 @@ contributing guide or PR template.
 
 ## ovis-sh/ovis
 
-Checked 2026-12-29. Documents: `CONTRIBUTING.md` and `docs/development.md`.
+Checked 2026-12-30. Documents: `CONTRIBUTING.md` and `docs/development.md`.
 
 - **Fork CI waits for a maintainer to approve the run**, and the project says
   that approval is not a review. Every run then reads `action_required`; a
@@ -176,6 +176,10 @@ Checked 2026-12-29. Documents: `CONTRIBUTING.md` and `docs/development.md`.
   look for its change on `main` before rebasing. When the maintainer landed
   their own version instead, compare the two and offer a follow-up for what it
   leaves out.
+- Observed 2026-12-30: the maintainer landed nine PRs of one contributor within
+  three hours, often two or three (some of other people) in one commit, named
+  only in its body (`git log origin/main --grep='#<number>'`). The originals
+  close minutes later, or stay open in conflict: check for that before rebasing.
 - `main` moves by dozens of commits a day, so PRs that touch the client conflict
   daily. On 2026-12-29 `next/` moved to `apps/web` and `packages/`; correct old
   paths in open descriptions. The earlier client left `main` on 2026-12-28: a
