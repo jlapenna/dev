@@ -168,8 +168,9 @@ Checked 2026-12-29. Documents: `CONTRIBUTING.md` and `docs/development.md`.
 - Observed: outside PRs merged often until 2026-12-11 and none of them between
   then and 2026-12-28, while the maintainer's own merged within hours. On
   2026-12-29 four small fixes by another contributor merged 7 to 12 hours after
-  opening, two after the maintainer pushed corrections to them, so keep
-  maintainer edits enabled.
+  opening, two of them after the maintainer posted corrections of their own.
+- Ask the user before changing "Allow edits by maintainers" on an open PR. It is
+  off on purpose where the user's own machines build the PR branches unattended.
 - An outside PR can also land under a new number: the maintainer re-lands its
   commits with credit and closes the original. When a PR closes or conflicts,
   look for its change on `main` before rebasing. When the maintainer landed
