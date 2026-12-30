@@ -203,7 +203,10 @@ elif args[:1] == ['read'] and args[1] == 't99':
         print('To go back, use: /resume ' + os.environ['ANTIGRAVITY_CONVERSATION_ID'])
 elif args[:1] == ['read']:
     thread = os.environ['CODEX_THREAD_ID']
-    if args[1] not in os.environ['HC_MATCHING_TERMS'].split(','):
+    if os.environ.get('HC_COVERED'):
+        other = os.environ['HC_OTHER_THREAD']
+        print('  Allow this command?\\n\\n' + ('  ' + other + ' · Codex' if other else '  1. Yes   2. No'))
+    elif args[1] not in os.environ['HC_MATCHING_TERMS'].split(','):
         print('  ' + thread + ' · quoted in conversation')
         print()
         print('› visible conversation mentions ' + thread)
@@ -325,6 +328,7 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
         # sleep. Leave room for mock process startup on a loaded host.
         if exit_status == 'idle':
             env['AGENT_EXIT_TIMEOUT'] = '12'
+        env['XDG_RUNTIME_DIR'] = str(d)
         env.update(PYTHONPATH=str(ROOT / 'tests'), PYTHONDONTWRITEBYTECODE='1',
                    AGENT_FORK_RECEIPT_TIMEOUT='0')
         if home and kind == 'codex':
@@ -474,15 +478,13 @@ for matching_terms, narrow in [(('t1k',), ''), (('t1k',), '1'), ((), ''), (('t1k
         topology='tab', title='Codex app server', thread_matches=matching_terms,
         extra_env=[('CODEX_THREAD_ID', thread), ('HC_NARROW', narrow)],
     )
-    if len(matching_terms) == 1:
+    if matching_terms:
         assert result.returncode == 0, result.stderr
         assert req['params']['caller'] == 't1k'
         assert thread in req['params']['argv']
     else:
         assert result.returncode != 0 and req is None, result
-        if matching_terms:
-            assert 'more than one' in result.stderr
-print('PASS: Codex app-server matches exactly one live terminal status line')
+print('PASS: Codex app-server matches live terminal status lines')
 
 # A shared app-server hands every session the terminal ID of whoever started it.
 for matching_terms in [('t1k',), (), ('t1k', 't2k')]:
@@ -491,13 +493,13 @@ for matching_terms in [('t1k',), (), ('t1k', 't2k')]:
         shared_server=True, extra_env={'CODEX_THREAD_ID': thread},
     )
     assert ['get', 't1other', '--json'] not in calls, calls
-    if len(matching_terms) == 1:
+    if matching_terms:
         assert result.returncode == 0, result.stderr
         assert req['params']['caller'] == 't1k' and req['params']['cwd'] == '/repo'
         assert 'herdr terminal t1k' in req['params']['argv'][-1]
     else:
         assert result.returncode != 0 and req is None, result
-        assert 'more than one' in result.stderr or 'No terminal shows' in result.stderr, result.stderr
+        assert 'no terminal shows' in result.stderr, result.stderr
 print('PASS: a shared Codex app-server never lends another terminal as the caller')
 
 result, calls, _, _ = run_hc('exit', exit_term='t2k', exit_status='idle',
@@ -510,7 +512,25 @@ result, calls, _, _ = run_hc('exit', exit_term='t2k', exit_status='idle',
                              thread_matches=(), shared_server=True,
                              extra_env={'CODEX_THREAD_ID': thread, 'AGENT_EXIT_TIMEOUT': '1'})
 assert result.returncode != 0 and not [c for c in calls if c[:1] == ['send']], calls
+result, calls, _, _ = run_hc('exit', exit_term='t2k', exit_status='idle',
+                             thread_matches=('t1k', 't2k'), shared_server=True,
+                             extra_env={'CODEX_THREAD_ID': thread, 'AGENT_EXIT_TIMEOUT': '1'})
+assert result.returncode != 0 and 'more than one' in result.stderr, result.stderr
+assert not [c for c in calls if c[:1] == ['send']], calls
 print('PASS: exit under a shared Codex app-server closes only its own terminal')
+
+# A dialog covers the status line: the last terminal known to show the thread.
+for other, known in [('', 't2k'), ('22222222-2222-2222-2222-222222222222', None)]:
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / 'codex-terminal').mkdir()
+        (Path(tmp) / 'codex-terminal' / thread).write_text('t2k\n')
+        result, calls, _, _ = run_hc(
+            'exit', exit_term='t2k', exit_status='idle', thread_matches=(), shared_server=True,
+            extra_env={'CODEX_THREAD_ID': thread, 'XDG_RUNTIME_DIR': tmp, 'HC_COVERED': '1',
+                       'HC_OTHER_THREAD': other, 'AGENT_EXIT_TIMEOUT': '3'})
+        assert (['send', 't2k', '/exit'] in calls) == bool(known), (calls, result.stderr)
+        assert (result.returncode == 0) == bool(known), result.stderr
+print('PASS: a covered status line falls back to the remembered terminal, never to one showing another thread')
 
 
 with tempfile.TemporaryDirectory() as tmp:
