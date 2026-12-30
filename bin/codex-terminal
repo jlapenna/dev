@@ -15,7 +15,20 @@ uuid='[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}'
 [[ "$thread" =~ ^$uuid$ ]] && command -v hc >/dev/null || exit 1
 
 shared_server() {
-  local pid=$$ parent args
+  local pid=$$ parent="" args="" stat="" a=""
+  if [ -r "/proc/$pid/stat" ]; then
+    while [ "${pid:-0}" -gt 1 ]; do
+      IFS= read -r stat <"/proc/$pid/stat" 2>/dev/null || return 1
+      read -r _ parent _ <<<"${stat##*)}"
+      args=""
+      while IFS= read -r -d '' a || [ -n "$a" ]; do
+        args+="${args:+ }$a"
+      done <"/proc/$pid/cmdline" 2>/dev/null
+      [[ "$args" =~ ^([^ ]*/)?codex(\ -[^ ]+|\ [^ ]+=[^ ]*)*\ app-server(\ |$) ]] && return 0
+      pid=$parent
+    done
+    return 1
+  fi
   while [ "${pid:-0}" -gt 1 ]; do
     read -r parent args < <(ps -o ppid= -o args= -p "$pid") || return 1
     [[ "$args" =~ ^([^ ]*/)?codex(\ -[^ ]+|\ [^ ]+=[^ ]*)*\ app-server(\ |$) ]] && return 0
