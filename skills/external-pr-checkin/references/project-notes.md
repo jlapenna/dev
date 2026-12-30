@@ -152,7 +152,7 @@ contributing guide or PR template.
 
 ## ovis-sh/ovis
 
-Checked 2026-12-28. Documents: `CONTRIBUTING.md` and `docs/development.md`.
+Checked 2026-12-29. Documents: `CONTRIBUTING.md` and `docs/development.md`.
 
 - **Fork CI waits for a maintainer to approve the run**, and the project says
   that approval is not a review. Every run then reads `action_required`; a
@@ -166,14 +166,21 @@ Checked 2026-12-28. Documents: `CONTRIBUTING.md` and `docs/development.md`.
   after later ones.
 - Questions go to the project's Discord, which is a handoff to the user.
 - Observed: outside PRs merged often until 2026-12-11 and none of them between
-  then and 2026-12-28, while the maintainer's own merged within hours. An
-  outside fix can be closed because the maintainer landed their own version:
-  compare that with the PR and offer a follow-up for what it leaves out.
-- `main` moves by dozens of commits a day, so PRs that touch `next/` conflict
-  daily. The earlier client left `main` on 2026-12-28: a fix in `apps/host`
-  chat or terminal code reaches only the SDK and older clients unless `next/`
-  has the same bug. Say so in the description.
-- The browser tests (`next/ways/run.ts <words of a name>`, after `bun run
+  then and 2026-12-28, while the maintainer's own merged within hours. On
+  2026-12-29 four small fixes by another contributor merged 7 to 12 hours after
+  opening, two after the maintainer pushed corrections to them, so keep
+  maintainer edits enabled.
+- An outside PR can also land under a new number: the maintainer re-lands its
+  commits with credit and closes the original. When a PR closes or conflicts,
+  look for its change on `main` before rebasing. When the maintainer landed
+  their own version instead, compare the two and offer a follow-up for what it
+  leaves out.
+- `main` moves by dozens of commits a day, so PRs that touch the client conflict
+  daily. On 2026-12-29 `next/` moved to `apps/web` and `packages/`; correct old
+  paths in open descriptions. The earlier client left `main` on 2026-12-28: a
+  fix in `apps/host` chat or terminal code reaches only the SDK and older
+  clients unless the new code has the same bug. Say so in the description.
+- The browser tests (`apps/web/ways/run.ts <words of a name>`, after `bun run
   build`) time out in groups on a loaded machine. Rerun failures one at a time,
   and on `main`, before calling them the PR's.
 
