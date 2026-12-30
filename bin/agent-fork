@@ -43,9 +43,29 @@ esac
 # Backend: herdr-core (`hc`, sets HC_TERMINAL_ID) when present, else the older
 # Herdr multiplexer (sets HERDR_ENV=1). One live stack at a time; hc wins.
 backend=""
+
+# Codex sessions can share one app-server. Commands it runs inherit the
+# environment of the terminal that first started it, whichever session asked,
+# so that terminal is not the caller.
+shared_codex_server() {
+  local pid=$$ parent args
+  [ -n "${CODEX_THREAD_ID:-}" ] || return 1
+  while [ "${pid:-0}" -gt 1 ]; do
+    read -r parent args < <(ps -o ppid= -o args= -p "$pid") || return 1
+    [[ "$args" =~ ^([^ ]*/)?codex(\ -[^ ]+|\ [^ ]+=[^ ]*)*\ app-server(\ |$) ]] && return 0
+    pid=$parent
+  done
+  return 1
+}
+shared=""
+if shared_codex_server; then
+  shared=1
+  unset HC_TERMINAL_ID HERDR_ENV HERDR_PANE_ID
+fi
+
 if [ -n "${HC_TERMINAL_ID:-}" ]; then backend=hc
 elif [ "${HERDR_ENV:-}" = 1 ]; then backend=herdr
-elif [ "$where" != exit ] &&
+elif { [ "$where" != exit ] || [ -n "$shared" ]; } &&
   [[ "${CODEX_THREAD_ID:-}" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] &&
   command -v hc >/dev/null; then
   # A shared Codex app-server has the thread ID but no terminal environment.
@@ -65,6 +85,9 @@ elif [ "$where" != exit ] &&
     backend=hc
   elif [ "${#matches[@]}" -gt 1 ]; then
     echo "ERROR: Codex thread matches more than one Herdr terminal" >&2
+    exit 1
+  elif [ -n "$shared" ]; then
+    echo "ERROR: No terminal shows Codex thread $CODEX_THREAD_ID in its status line, and the shared Codex app-server cannot say which one called" >&2
     exit 1
   fi
 fi

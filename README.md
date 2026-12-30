@@ -46,7 +46,9 @@ Forks use the caller's live session ID. On herdr-core the sources are
 `OPENCODE_SESSION_ID` (or the OpenCode command hook), and Pi's saved
 session. Classic Herdr also supplies a pane session record. Missing or
 conflicting identities stop the launch. A nearby session in the same
-directory is never a substitute.
+directory is never a substitute. Codex sessions that share an app-server all
+inherit the terminal ID of the session that started it, so there the caller is
+the one terminal whose status line shows `CODEX_THREAD_ID`.
 
 Success requires a live child and one complete copy of the launch notice
 in a distinct session's user input. A unique reference distinguishes repeat

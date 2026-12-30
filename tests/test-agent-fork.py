@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -271,7 +272,7 @@ else:
 
 def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
            exit_term=None, exit_status=None, home=None, extra_env=(),
-           caller_labels=None, thread_matches=None, resume_id=None):
+           caller_labels=None, thread_matches=None, resume_id=None, shared_server=False):
     with tempfile.TemporaryDirectory(prefix='agent-fork-hc-') as d:
         d = Path(d)
         hc = d / 'hc'
@@ -337,7 +338,11 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
         # environ then holds exactly what the fork should inherit.
         model = None
         if thread_matches is not None:
-            del env['HC_TERMINAL_ID']
+            if shared_server:
+                # The server keeps the environment of the terminal that started it.
+                env['HC_TERMINAL_ID'] = 't1other'
+            else:
+                del env['HC_TERMINAL_ID']
             env['HC_MATCHING_TERMS'] = ','.join(thread_matches)
         if got['t1k'].get('foreground') is not None:
             model = subprocess.Popen(['sleep', '30'], env=env, close_fds=False)
@@ -346,8 +351,14 @@ def run_hc(topology='pane', title='', kind='codex', fg_agent='codex', taken=(),
                 got[exit_term]['foreground']['pid'] = model.pid
             (d / 'get.json').write_text(json.dumps(got))
         argv = ['bash', str(SCRIPT), topology] + ([title] if title else [])
+        executable = None
+        if shared_server:
+            # bash runs the file `app-server` under the argv `codex app-server …`.
+            (d / 'app-server').write_text('"$@"\nexit $?\n')
+            argv, executable = ['codex', 'app-server', *argv], shutil.which('bash')
         try:
-            result = subprocess.run(argv, env=env, input='Debug task\n',
+            result = subprocess.run(argv, executable=executable, cwd=d if shared_server else None,
+                                    env=env, input='Debug task\n',
                                     text=True, capture_output=True, timeout=30)
         finally:
             if model:
@@ -472,6 +483,34 @@ for matching_terms, narrow in [(('t1k',), ''), (('t1k',), '1'), ((), ''), (('t1k
         if matching_terms:
             assert 'more than one' in result.stderr
 print('PASS: Codex app-server matches exactly one live terminal status line')
+
+# A shared app-server hands every session the terminal ID of whoever started it.
+for matching_terms in [('t1k',), (), ('t1k', 't2k')]:
+    result, calls, req, _ = run_hc(
+        topology='tab', title='Shared server', thread_matches=matching_terms,
+        shared_server=True, extra_env={'CODEX_THREAD_ID': thread},
+    )
+    assert ['get', 't1other', '--json'] not in calls, calls
+    if len(matching_terms) == 1:
+        assert result.returncode == 0, result.stderr
+        assert req['params']['caller'] == 't1k' and req['params']['cwd'] == '/repo'
+        assert 'herdr terminal t1k' in req['params']['argv'][-1]
+    else:
+        assert result.returncode != 0 and req is None, result
+        assert 'more than one' in result.stderr or 'No terminal shows' in result.stderr, result.stderr
+print('PASS: a shared Codex app-server never lends another terminal as the caller')
+
+result, calls, _, _ = run_hc('exit', exit_term='t2k', exit_status='idle',
+                             thread_matches=('t2k',), shared_server=True,
+                             extra_env={'CODEX_THREAD_ID': thread})
+assert result.returncode == 0, result.stderr
+assert ['send', 't2k', '/exit'] in calls, calls
+assert not [c for c in calls if 't1other' in c], calls
+result, calls, _, _ = run_hc('exit', exit_term='t2k', exit_status='idle',
+                             thread_matches=(), shared_server=True,
+                             extra_env={'CODEX_THREAD_ID': thread, 'AGENT_EXIT_TIMEOUT': '1'})
+assert result.returncode != 0 and not [c for c in calls if c[:1] == ['send']], calls
+print('PASS: exit under a shared Codex app-server closes only its own terminal')
 
 
 with tempfile.TemporaryDirectory() as tmp:
