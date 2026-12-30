@@ -22,7 +22,7 @@ model recipes, and deployment procedures belong to the consuming environment.
 ## Session-fork helper
 
 The fork skills use [bin/agent-fork](bin/agent-fork). Put `bin` on your `PATH`,
-or install it with its sibling `fork-receipt.py`. It requires Bash, Python 3,
+or install it with its siblings `codex-terminal` and `fork-receipt.py`. It requires Bash, Python 3,
 `jq`, and the corresponding Antigravity, Claude Code, Codex, OpenCode, or Pi executable. On the
 older Herdr multiplexer it also requires `herdr`; inside a herdr-core terminal
 (`hc`, `HC_TERMINAL_ID` set) it uses `hc` and resolves the session from the
@@ -47,8 +47,10 @@ Forks use the caller's live session ID. On herdr-core the sources are
 session. Classic Herdr also supplies a pane session record. Missing or
 conflicting identities stop the launch. A nearby session in the same
 directory is never a substitute. Codex sessions that share an app-server all
-inherit the terminal ID of the session that started it, so there the caller is
-the one terminal whose status line shows `CODEX_THREAD_ID`.
+inherit the terminal ID of the session that started it. There
+[bin/codex-terminal](bin/codex-terminal) finds the terminal whose status line
+shows `CODEX_THREAD_ID`, and remembers it for when a dialog covers that line.
+A login shell can call it to export the right `HC_TERMINAL_ID` to every command.
 
 Success requires a live child and one complete copy of the launch notice
 in a distinct session's user input. A unique reference distinguishes repeat

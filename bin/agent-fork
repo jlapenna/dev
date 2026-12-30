@@ -43,53 +43,29 @@ esac
 # Backend: herdr-core (`hc`, sets HC_TERMINAL_ID) when present, else the older
 # Herdr multiplexer (sets HERDR_ENV=1). One live stack at a time; hc wins.
 backend=""
-
-# Codex sessions can share one app-server. Commands it runs inherit the
-# environment of the terminal that first started it, whichever session asked,
-# so that terminal is not the caller.
-shared_codex_server() {
-  local pid=$$ parent args
-  [ -n "${CODEX_THREAD_ID:-}" ] || return 1
-  while [ "${pid:-0}" -gt 1 ]; do
-    read -r parent args < <(ps -o ppid= -o args= -p "$pid") || return 1
-    [[ "$args" =~ ^([^ ]*/)?codex(\ -[^ ]+|\ [^ ]+=[^ ]*)*\ app-server(\ |$) ]] && return 0
-    pid=$parent
-  done
-  return 1
-}
-shared=""
-if shared_codex_server; then
-  shared=1
+# Under a shared Codex app-server the inherited terminal can be another
+# session's, so the caller is the one codex-terminal finds.
+codex_terminal=$(dirname "$(readlink -f "$0")")/codex-terminal
+if callers=$("$codex_terminal"); then found=0; else found=$?; fi
+if [ "$found" -ne 1 ]; then
   unset HC_TERMINAL_ID HERDR_ENV HERDR_PANE_ID
+elif [ -z "${HC_TERMINAL_ID:-}" ] && [ "${HERDR_ENV:-}" != 1 ] && [ "$where" != exit ]; then
+  callers=$("$codex_terminal" --search) && found=0
 fi
-
-if [ -n "${HC_TERMINAL_ID:-}" ]; then backend=hc
-elif [ "${HERDR_ENV:-}" = 1 ]; then backend=herdr
-elif { [ "$where" != exit ] || [ -n "$shared" ]; } &&
-  [[ "${CODEX_THREAD_ID:-}" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] &&
-  command -v hc >/dev/null; then
-  # A shared Codex app-server has the thread ID but no terminal environment.
-  # Codex separates the footer from the composer with a blank line. Its
-  # status can wrap across several rows in a narrow tab. Check only the
-  # first fields of the final paragraph so quoted IDs above it are ignored.
-  matches=()
-  while IFS= read -r candidate; do
-    if hc read "$candidate" --lines 0 2>/dev/null |
-      awk -v RS='' -v id="$CODEX_THREAD_ID" 'END { exit !($1 == id && $2 == "·") }'; then
-      matches+=("$candidate")
-    fi
-  done < <(hc ls --json 2>/dev/null |
-    jq -r '.terminals[] | select(.state == "live" and .agent == "codex") | .address')
-  if [ "${#matches[@]}" -eq 1 ]; then
-    HC_TERMINAL_ID=${matches[0]}
-    backend=hc
-  elif [ "${#matches[@]}" -gt 1 ]; then
+if [ "$found" -eq 2 ]; then
+  echo "ERROR: no terminal shows Codex thread $CODEX_THREAD_ID, and the shared Codex app-server cannot say which one called" >&2
+  exit 1
+elif [ "$found" -eq 0 ]; then
+  # Terminals showing the same conversation are equal as a fork's parent, but
+  # only one of them asked to be closed.
+  if [ "$where" = exit ] && [ "$(wc -l <<<"$callers")" -gt 1 ]; then
     echo "ERROR: Codex thread matches more than one Herdr terminal" >&2
     exit 1
-  elif [ -n "$shared" ]; then
-    echo "ERROR: No terminal shows Codex thread $CODEX_THREAD_ID in its status line, and the shared Codex app-server cannot say which one called" >&2
-    exit 1
   fi
+  HC_TERMINAL_ID=${callers%%$'\n'*}
+fi
+if [ -n "${HC_TERMINAL_ID:-}" ]; then backend=hc
+elif [ "${HERDR_ENV:-}" = 1 ]; then backend=herdr
 fi
 
 # Pi can appear as the Node interpreter with its launcher in argv[1].

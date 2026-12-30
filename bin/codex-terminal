@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Print the herdr-core terminal that shows the calling Codex session.
+#
+# Codex sessions can share one app-server. Commands it runs inherit
+# HC_TERMINAL_ID from the terminal that first started it, whichever session
+# asked, so there the caller is found by the thread ID in its status line.
+#
+# Prints one terminal per line; more than one shows the same conversation.
+# Exit: 0 found, 1 not under a Codex app-server (the inherited ID, if any, is
+# right), 2 under one, but no terminal could be tied to the thread.
+set -u
+
+thread=${CODEX_THREAD_ID:-}
+uuid='[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}'
+[[ "$thread" =~ ^$uuid$ ]] && command -v hc >/dev/null || exit 1
+
+shared_server() {
+  local pid=$$ parent args
+  while [ "${pid:-0}" -gt 1 ]; do
+    read -r parent args < <(ps -o ppid= -o args= -p "$pid") || return 1
+    [[ "$args" =~ ^([^ ]*/)?codex(\ -[^ ]+|\ [^ ]+=[^ ]*)*\ app-server(\ |$) ]] && return 0
+    pid=$parent
+  done
+  return 1
+}
+# --search looks for the terminal whatever process asks.
+[ "${1:-}" = --search ] || shared_server || exit 1
+
+# The thread a terminal's status line names. Codex separates that footer from
+# the composer with a blank line, and it can wrap in a narrow tab. Only the
+# first fields of the final paragraph count, so IDs quoted above are ignored.
+shown() {
+  hc read "$1" --lines 0 2>/dev/null |
+    awk -v RS='' 'END { if ($2 == "·") print $1 }'
+}
+
+state=${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/codex-terminal
+known=""
+[ ! -r "$state/$thread" ] || read -r known <"$state/$thread"
+
+live=$(hc ls --json 2>/dev/null |
+  jq -r '.terminals[] | select(.state == "live" and .agent == "codex") | .address')
+matches=() blank=""
+while IFS= read -r candidate; do
+  [ -n "$candidate" ] || continue
+  on_screen=$(shown "$candidate")
+  if [ "$on_screen" = "$thread" ]; then
+    matches+=("$candidate")
+  elif [ "$candidate" = "$known" ] && ! [[ "$on_screen" =~ ^$uuid$ ]]; then
+    blank=$candidate
+  fi
+done <<<"$live"
+
+# A dialog can cover the status line. The terminal that last showed this
+# thread still counts while it is live and names no other thread.
+if [ "${#matches[@]}" -eq 0 ] && [ -n "$blank" ]; then matches=("$blank"); fi
+[ "${#matches[@]}" -gt 0 ] || exit 2
+if [ "${matches[0]}" != "$known" ]; then
+  (umask 077 && mkdir -p "$state" && printf '%s\n' "${matches[0]}" >"$state/$thread") 2>/dev/null || true
+fi
+printf '%s\n' "${matches[@]}"
