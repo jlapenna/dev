@@ -152,7 +152,7 @@ contributing guide or PR template.
 
 ## ovis-sh/ovis
 
-Checked 2026-12-30. Documents: `CONTRIBUTING.md` and `docs/development.md`.
+Checked 2027-01-01. Documents: `CONTRIBUTING.md` and `docs/development.md`.
 
 - **Fork CI waits for a maintainer to approve the run**, and the project says
   that approval is not a review. Every run then reads `action_required`; a
@@ -162,6 +162,11 @@ Checked 2026-12-30. Documents: `CONTRIBUTING.md` and `docs/development.md`.
   (`type(scope): summary`). A merge queue tests on top of `main`, so a PR need
   not be up to date with it.
 - **No agreement to sign.** Say when code is adapted from another project.
+- **A fix needs a property test** (since 2026-12-30): a `*.property.test.ts`
+  beside code the screens load, whose name holds the PR number, as `(#4533)`.
+  A bug only in what is drawn or who has the keyboard gets a browser walk named
+  the same way. New controls and settings need a name in
+  `packages/wire/counted.ts`, and a change users notice a file in `changelog.d/`.
 - CodeRabbit reviews the first push only; ask with `@coderabbitai review`
   after later ones.
 - Questions go to the project's Discord, which is a handoff to the user.
@@ -201,3 +206,16 @@ Checked 2026-12-28. Documents: `CONTRIBUTING.md` and `AGENTS.md`.
   target `master`, and only the maintainer releases.
 - Observed: outside PRs merge in batches, days to weeks after opening and often
   with no review first; four merged on 2026-12-28.
+
+## wentbackward/nv-monitor
+
+Checked 2027-01-01. Documents: `CLAUDE.md` and `README.md`. There is no
+contributing guide or PR template.
+
+- **No allocation after startup.** Nothing in a per-frame, per-log or per-scrape
+  path may allocate; `CLAUDE.md` asks for `./soak-test.sh 10` after changes.
+- **Fork CI waits for maintainer approval** (`action_required`); the PR then
+  shows no checks at all.
+- Observed: outside PRs merged 3 to 9 days after opening in spring 2026. Since
+  then the maintainer has worked in bursts months apart (August, November), and
+  closed two outside PRs whose fixes reached `main` in commits of its own.
