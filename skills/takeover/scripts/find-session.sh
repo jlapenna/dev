@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Resolve a takeover descriptor to transcript source(s).
 # Usage: find-session.sh <descriptor>
-#   descriptor: a session/thread id (full or prefix), a herdr pane id (wE:p3),
-#   a herdr agent name, an OpenCode ses_ id, a path to a brief/handoff/transcript,
-#   or a free-text substring to search recent Claude/Codex transcripts for.
-# Prints one line per hit: <harness>\t<id>\t<path>\t<mtime>
+#   descriptor: a session/thread id (full or prefix), a herdr pane id (wE:p3)
+#   or agent name, a herdr-core terminal (t7 or its name), an OpenCode ses_ id,
+#   a path to a brief/handoff/transcript, a directory (its sessions of the last
+#   7 days), or a free-text substring to search recent Claude/Codex transcripts for.
+# Prints one line per hit: <harness>\t<id>\t<path>\t<mtime>, plus how the
+# transcript ends for a directory. The calling session is left out of
+# directory and free-text results.
 set -u
 d=${1:?descriptor required}
 emit() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(date -r "$3" +%FT%T 2>/dev/null || true)"; }
@@ -12,14 +15,32 @@ emit() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(date -r "$3" +%FT%T 2>/dev/
 # 1. literal file (brief, handoff, transcript)
 if [ -f "$d" ]; then emit file "$(basename "$d")" "$d"; exit 0; fi
 
-# 2. herdr pane or agent name -> session id (when herdr is present)
-if command -v herdr >/dev/null 2>&1 && [ "${HERDR_ENV:-}" = 1 ]; then
-  j=$(herdr agent get "$d" 2>/dev/null)
+here=$(dirname "$(readlink -f "$0")")
+if [ -d "$d" ]; then exec python3 "$here/transcripts.py" recent "$d"; fi
+
+# 2. herdr pane or agent name -> session id, from any terminal on the host
+if command -v herdr >/dev/null 2>&1; then
+  j=$(timeout 10 herdr agent get "$d" 2>/dev/null)
   sid=$(printf '%s' "$j" | jq -r '.result.agent.agent_session.value // empty' 2>/dev/null)
   kind=$(printf '%s' "$j" | jq -r '.result.agent.agent // empty' 2>/dev/null)
   if [ -n "$sid" ]; then
     printf '# herdr %s -> %s session %s (cwd %s)\n' "$d" "$kind" "$sid" "$(printf '%s' "$j" | jq -r '.result.agent.cwd')"
     d=$sid
+  fi
+fi
+
+# A herdr-core terminal names its session only when it was started to resume
+# one. Otherwise list the sessions of its directory and let the title decide.
+if [ -z "${sid:-}" ] && command -v hc >/dev/null 2>&1; then
+  j=$(timeout 10 hc get "$d" --json 2>/dev/null)
+  cwd=$(printf '%s' "$j" | jq -r '.foreground.cwd // .cwd // empty' 2>/dev/null)
+  if [ -n "$cwd" ]; then
+    sid=$(printf '%s' "$j" | jq -r '.foreground.argv // [] | join(" ")' | grep -oE '(resume[ =]|-r )[0-9a-f]{8}-[0-9a-f-]{27}' | head -1 | grep -oE '[0-9a-f]{8}-[0-9a-f-]{27}$')
+    printf '# herdr-core %s: title %s, cwd %s\n' "$d" "$(printf '%s' "$j" | jq -r '.title // .name // "none"')" "$cwd"
+    if [ -n "$sid" ]; then d=$sid; else
+      echo '# session id unknown; match one of this directory to that title'
+      exec python3 "$here/transcripts.py" recent "$cwd"
+    fi
   fi
 fi
 
@@ -43,6 +64,7 @@ while IFS= read -r f; do emit codex "$(basename "$f" .jsonl | sed 's/.*-\([0-9a-
 
 # 5. free text: recent transcripts (7 days) mentioning it, newest first
 printf '# no id match; searching recent transcripts for %q\n' "$d"
-find "$HOME/.claude/projects" "$HOME/.codex/sessions" -name '*.jsonl' -mtime -7 -print0 2>/dev/null \
+self=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-no-caller-session}}
+find "$HOME/.claude/projects" "$HOME/.codex/sessions" -name '*.jsonl' -mtime -7 ! -path "*$self*" -print0 2>/dev/null \
   | xargs -0 -r grep -lF -- "$d" 2>/dev/null \
   | while IFS= read -r f; do case "$f" in */.codex/*) h=codex;; *) h=claude;; esac; emit "$h" "$(basename "$f" .jsonl)" "$f"; done | sort -t$'\t' -k4 -r | head -15

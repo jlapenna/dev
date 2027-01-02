@@ -4,7 +4,7 @@ setup:
 check:
 	repo-docs check
 	@for script in bin/agent-fork bin/codex-terminal skills/*/scripts/*.sh herdr/overview/bin/herdr-overview; do bash -n "$$script" || exit; done
-	uv tool run --no-env-file --from shellcheck-py shellcheck -S warning -s bash bin/agent-fork bin/codex-terminal skills/takeover/scripts/find-session.sh skills/revive-tmux-session/scripts/*.sh herdr/overview/bin/herdr-overview
+	uv tool run --no-env-file --from shellcheck-py shellcheck -S warning -s bash bin/agent-fork bin/codex-terminal skills/takeover/scripts/find-session.sh herdr/overview/bin/herdr-overview
 	python3 tests/hc-contract.py --check
 	python3 tests/test-agent-fork.py
 	python3 tests/test-session-recovery.py

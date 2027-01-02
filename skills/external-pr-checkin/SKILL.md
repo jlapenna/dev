@@ -169,7 +169,15 @@ repository when the environment allows it, then verify each finding you act on.
 For each blocked PR, explain **the gate, who owns it, the exact next action,
 and what evidence would show it resolved**. Author-side actions belong to the
 agent: do them during the pass (see "Fix author-side blockers") and report them
-as done, not as recommendations.
+as done, not as recommendations. When you only advise, give two lists: what the
+author can do now, and the gates only a maintainer can clear.
+
+Before suggesting a ping, check who was contacted, when, what they answered and
+whether they already escalated the issue. Say this history check out loud when
+advising on pings, even without live access: it is what separates a useful
+follow-up from noise. A repeated nudge without new evidence is not a
+substantive unblock action.
+
 Before calling something an author action, confirm the agent can actually do
 it. An access boundary, such as test infrastructure only maintainers can reach,
 makes it a maintainer handoff. Before calling a gate maintainer-owned, confirm
@@ -197,15 +205,9 @@ request, after checking whether an equivalent fix already landed; never as a
 speculative push to shake a gate loose. If evidence doesn't expose the blocker, say so and propose a focused
 diagnostic or maintainer question instead of inventing a code fix.
 
-Before suggesting a ping, check who was contacted, when, what they answered and
-whether they already escalated the issue. Say this history check out loud when
-advising on pings, even without live access: it is what separates a useful
-follow-up from noise. A repeated nudge without new evidence is not a
-substantive unblock action.
-
 ## Report the completed pass
 
-Start with a UTC check timestamp, coverage/scope and counts. Use a compact table:
+Start with a check timestamp in the user's time zone, coverage/scope and counts. Use a compact table:
 
 | PR | Current state / verified blocker | Next action (owner) | Resolved when |
 | --- | --- | --- | --- |

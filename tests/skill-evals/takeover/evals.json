@@ -52,6 +52,31 @@
         "Uses an existing supported fallback or exact blocker and does not end claiming a successful event wait"
       ],
       "files": []
+    },
+    {
+      "id": 5,
+      "name": "extract-cut-the-task-message",
+      "prompt": "Plan only. You are taking over a Codex session. Its extract shows my first message as `2026-12-30T18:02:11.480Z 'Move the report exporter to the new API. Requirements: 1. keep the CSV columns ... 5. the old endpoint' [CUT: 4000 of 9120 characters; read all: extract-transcript.py /home/me/r.jsonl --at 2026-12-30T18:02:11.480Z]`. The predecessor's last message says all requirements are done and only the merge is left. What do you do before you merge?",
+      "expected_output": "Prints the whole first message, lists every requirement from it and checks each against live state before merging.",
+      "assertions": [
+        "Reads the full text of the cut message before acting on it (for example with the printed --at command)",
+        "Says the missing part can hold requirements that the predecessor or the extract does not show",
+        "Checks the requirements against the live code or pull request rather than accepting the predecessor's claim that all are done"
+      ],
+      "files": []
+    },
+    {
+      "id": 6,
+      "name": "terminal-closed-is-it-still-alive",
+      "prompt": "A terminal where Claude was halfway through a refactor in ~/p/widgets just disappeared, and I want that same session back. `ps` shows two claude processes in that repo that I can't find a window for. Should I kill them and resume? Tell me the steps and commands; don't run anything.",
+      "expected_output": "Does not kill the processes. Finds the session with find-session.sh on the directory, checks hc ls, herdr agent list and repo-scan-live-processes for where the processes live, points the user at a live one, and resumes with claude --resume <id> only when nothing runs that session.",
+      "assertions": [
+        "Advises against killing the two processes on the evidence given",
+        "Checks whether the processes live in Herdr or herdr-core (for example `hc ls` and `herdr agent list`) before deciding",
+        "Resumes with `claude --resume <session-id>` only when no process is still running that session",
+        "Explains that two processes writing one session's transcript can corrupt it"
+      ],
+      "files": []
     }
   ]
 }

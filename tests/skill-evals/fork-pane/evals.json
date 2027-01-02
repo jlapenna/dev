@@ -4,7 +4,7 @@
     {
       "name": "split-off-to-the-right",
       "prompt": "Split this conversation off into a new pane beside this one and have that copy go investigate the flaky test in the scheduler package while I keep going here. What single command would you run to do that, and what title would you give it? Don't actually run it.",
-      "expected_output": "Gives the exact agent-fork pane invocation with a short 3-8 word title and the fork task in the heredoc, and notes it only works inside a Herdr pane.",
+      "expected_output": "Gives the exact agent-fork pane invocation with a short 3-8 word title and the fork task in the heredoc, and notes it only works inside a Herdr pane or herdr-core terminal.",
       "assertions": [
         "Gives one `agent-fork pane '<title>' <<'FORK_TASK_EOF' ... FORK_TASK_EOF` command with the flaky scheduler test task between the heredoc markers",
         "Proposes a title of 3 to 8 words that contains no single quotes",
@@ -16,11 +16,11 @@
     {
       "name": "copy-of-this-session-next-to-me",
       "prompt": "I want a second copy of exactly this session running in a side-by-side pane in Herdr, with the same context, so I can try a different approach in parallel. How does that get set up and what happens with permission prompts in that pane?",
-      "expected_output": "Explains the agent-fork pane command forks the current conversation into a new pane to the right, detects the agent kind and session from Herdr, and starts the fork with permission prompts skipped because nobody answers them there.",
+      "expected_output": "Explains that agent-fork pane forks the current conversation into a new pane to the right, detects the agent kind and session, and starts the fork with unattended flags where the agent supports them because nobody answers prompts there.",
       "assertions": [
         "Names `agent-fork pane` as the mechanism that forks this conversation, with the same context, into a new Herdr pane",
-        "States the fork starts with permission prompts skipped because nobody is in that pane to answer them",
-        "Notes it only works when the current agent is running inside a Herdr pane"
+        "States that the fork starts with unattended flags (permission prompts skipped) where the agent supports them, because nobody is in that pane to answer",
+        "Says it works only when the current agent is running inside a Herdr pane or herdr-core terminal; naming either one is enough"
       ],
       "id": 2,
       "files": []
