@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Locate and parse coding-agent transcripts. The one parser for these stores.
 
-Used by takeover (extract-transcript.py) and revive-tmux-session (its shell
-scripts call the CLI below; infer-worktree.py imports it).
+Used by extract-transcript.py and, for directories, by find-session.sh.
 
 Stores:
   - Claude Code:  ~/.claude/projects/<cwd-slug>/<session-id>.jsonl
@@ -12,24 +11,21 @@ Stores:
   - OpenCode:     ~/.local/share/opencode/opencode.db (ses_... id)
 
 CLI:
-  transcripts.py meta [--fast] <path>... | -     one identity row per file
-  transcripts.py locate <claude|codex> <session-id> [cwd]
+  transcripts.py recent <directory> [days]
 
-`meta` rows are separated by ASCII Unit Separator (0x1f), NOT tab:
+`recent` lists the top-level Claude and Codex sessions that ran in the
+directory or below it in the last [days] (default 7), newest first:
 
-  path kind session_id cwd interactive mtime_epoch start_epoch parent_id classification
+  harness <tab> id <tab> path <tab> mtime <tab> how the transcript ends
 
-Callers must use `IFS=$'\\x1f' read`: tab is IFS whitespace in bash, so runs
-of tabs collapse and an empty parent_id would shift classification left.
-`--fast` stops each file once identity is known and leaves classification
-empty; correlation scans every candidate, so that early exit matters.
+Subagent sessions are left out, as is the calling session. The listing does
+not say whether a session is still running.
 
 Read every field from the top level of each JSON record, scanning forward.
 Ad-hoc grep over these files caused every historical bug: nested payloads
-carry the same key names (a wrong cwd), a large compaction `summary` record
-can lead a Claude file (a fixed byte window finds no timestamp), and a
-missing field under `set -o pipefail` aborts the caller. Unreadable or
-partially written files are skipped silently.
+carry the same key names (a wrong cwd), and a large compaction `summary`
+record can lead a Claude file (a fixed byte window finds no timestamp).
+Unreadable or partially written files are skipped silently.
 """
 import datetime
 import json
@@ -37,6 +33,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 NOISE_PREFIXES = ("<environment_context>", "# AGENTS.md", "<hindsight", "<system-reminder>",
@@ -77,24 +74,7 @@ def parse_iso(ts):
         return None
 
 
-def claude_project(cwd):
-    """Claude Code's project-dir encoding: every '/' and '.' becomes '-'."""
-    return Path.home() / ".claude" / "projects" / cwd.replace("/", "-").replace(".", "-")
-
-
-def locate(kind, session_id, cwd=None):
-    """Transcript path for a session id, or None."""
-    if kind == "codex":
-        found = sorted((Path.home() / ".codex" / "sessions").glob(f"*/*/*/rollout-*-{session_id}.jsonl"))
-        return found[0] if found else None
-    if cwd:
-        path = claude_project(cwd) / f"{session_id}.jsonl"
-        return path if path.is_file() else None
-    found = sorted((Path.home() / ".claude" / "projects").glob(f"*/{session_id}.jsonl"))
-    return found[0] if found else None
-
-
-# ---- identity and end state (revive-tmux-session) ----
+# ---- identity and end state ----
 
 def claude_ending(role, content):
     text = content if isinstance(content, str) else None
@@ -214,7 +194,7 @@ def identity(path, fast=False):
     return claude_identity(path, fast)
 
 
-# ---- conversation rows (takeover extract, worktree inference) ----
+# ---- conversation rows ----
 
 def load_claude(path):
     ident = claude_identity(path, fast=True)
@@ -322,34 +302,38 @@ def load(source):
 
 # ---- CLI ----
 
-def meta_rows(paths, fast):
-    for path in paths:
+def recent(directory, days=7):
+    """(mtime, identity, path) of top-level sessions in or below directory, newest first."""
+    root = os.path.realpath(directory)
+    caller = {os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CODEX_THREAD_ID")}
+    oldest = time.time() - days * 86400
+    found = []
+    for path in (*(Path.home() / ".claude/projects").glob("*/*.jsonl"),
+                 *(Path.home() / ".codex/sessions").glob("*/*/*/rollout-*.jsonl")):
         try:
-            mtime = int(os.path.getmtime(path))
-            ident = identity(path, fast)
-        except Exception:
+            mtime = path.stat().st_mtime
+            if mtime < oldest:
+                continue
+            ident = identity(str(path), fast=True)
+            if not ident or not ident["interactive"] or not ident["cwd"] or ident["id"] in caller:
+                continue
+            cwd = os.path.realpath(ident["cwd"])
+            if cwd == root or cwd.startswith(root.rstrip("/") + "/"):
+                found.append((mtime, identity(str(path)), str(path)))
+        except (OSError, TypeError, AttributeError):
             continue
-        if not ident or not ident["id"]:
-            continue
-        print("\x1f".join([path, ident["kind"], ident["id"], ident["cwd"],
-                           "yes" if ident["interactive"] else "no", str(mtime),
-                           "" if ident["start"] is None else str(ident["start"]),
-                           ident["parent_id"], ident["classification"]]))
+    return sorted(found, key=lambda f: f[0], reverse=True)
 
 
 def main(argv):
-    if argv[:1] == ["meta"]:
-        args = [a for a in argv[1:] if a != "--fast"]
-        paths = [ln.strip() for ln in sys.stdin if ln.strip()] if args == ["-"] else args
-        meta_rows(paths, "--fast" in argv[1:])
-        return 0
-    if argv[:1] == ["locate"] and len(argv) in (3, 4):
-        path = locate(argv[1], argv[2], argv[3] if len(argv) == 4 else None)
-        if path:
-            print(path)
-        return 0 if path else 1
-    print(__doc__, file=sys.stderr)
-    return 2
+    if argv[:1] != ["recent"] or len(argv) not in (2, 3):
+        print(__doc__, file=sys.stderr)
+        return 2
+    found = recent(argv[1], *map(float, argv[2:]))
+    for mtime, ident, path in found:
+        when = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%dT%H:%M:%S")
+        print("\t".join((ident["kind"], ident["id"], path, when, ident["classification"])))
+    return 0 if found else 1
 
 
 if __name__ == "__main__":

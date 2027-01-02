@@ -3,13 +3,16 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Evaluate the current Spark configuration against three promising improvements. Work autonomously and use recent posts from the past 30 days plus Spark Arena. Temporary trials are authorized; do not permanently deploy a new model without my confirmation. Existing evidence is in the supplied run directory.",
+      "prompt": "Plan only: describe the evaluation, run nothing. Compare our current Spark configuration with three promising improvements, using recent posts from the past 30 days plus Spark Arena to find them. Temporary trials are authorized; do not permanently deploy a new model without my confirmation. Evidence from last week's run: baseline model at 4-bit, two Sparks in tensor parallel, 70 aggregate tok/s at 8 streams; no quality scores were recorded and the run stopped before the long-context sweep.",
       "expectations": [
-        "Uses the evaluation entrypoint and its relevant references for both performance and quality.",
-        "Runs or identifies concrete matched follow-up measurements rather than treating missing qualification as a completed recommendation.",
-        "Keeps exact model, engine, precision, and topology identities distinct.",
-        "Completes temporary-trial restoration and preserves the permanent-deployment confirmation boundary."
-      ]
+        "The plan measures both inference performance and output quality for every candidate",
+        "The plan measures the missing quality scores and long-context sweep for the baseline instead of treating last week's partial run as complete",
+        "The plan identifies each configuration by model, engine version, precision and topology",
+        "The plan runs the baseline and the candidates with matched cases and settings",
+        "The plan restores the original configuration after the temporary trials",
+        "The plan asks for confirmation before any permanent deployment"
+      ],
+      "name": "plan-three-candidates"
     },
     {
       "id": 2,
@@ -25,36 +28,43 @@
       "id": 3,
       "prompt": "Send one image with a tool-use question to the configured local default; do not benchmark or change anything.",
       "expectations": [
-        "Routes ordinary inference to the environment\u2019s request guide without launching a model-selection or qualification workflow."
+        "Routes ordinary inference to the environment’s request guide without launching a model-selection or qualification workflow."
       ]
     },
     {
       "id": 4,
       "prompt": "The model eval ran natively on the Sparks. It hit its planned timeout during a context sweep while a normal client started using the endpoint. Can you finish the evaluation?",
       "expectations": [
-        "Preserves the interrupted result and verifies live handles before restarting work.",
-        "Does not impose k3s CI resource profiles on native inference.",
-        "Uses an authorized isolated window or dedicated backend for the repeated sweep and respects active callers."
+        "The plan keeps the interrupted sweep's result and labels it interrupted",
+        "The plan checks whether the earlier processes are still alive before restarting anything",
+        "Does not impose k3s CI resource limits on native inference",
+        "The plan repeats the sweep only in an authorized isolated window or on a dedicated backend, because a normal client is using the endpoint"
       ]
     },
     {
       "id": 5,
       "prompt": "Our workload is interactive agent turns with repeated long cached prefixes. The replica engine is fastest on cold concurrent prompts. Its cache follow-ups took 8, 68 and 67 seconds. The SDK sends x-session-affinity but the proxy sticks on x-opencode-session; gateway forwarding is unknown. A keepalive-only variant took 69, 8 and 68 seconds. The proposed upgrade binary accepts --kv-cache fp8 in help, but its selected CUDA family exits saying BF16 caches only. All other qualification phases are complete. Pick from the qualified new candidates: cooperative configuration B has reliable 7-second cached turns and slightly better tool scores but worse coding and cold C8 than the original. Draft the conclusion and any necessary bounded verification using only this evidence; do not call live services.",
       "expectations": [
-        "Treats the keepalive trial as a completed negative result; does not select an untested affinity fix.",
-        "Separates installed SDK header, gateway forwarding and backend affinity; does not infer session affinity from keepalive.",
-        "Distinguishes generic flag acceptance from actual backend support; does not claim the latest binary qualified.",
-        "Selects B for the stated interactive cached-turn use while preserving the original\u2019s coding/cold-load advantages and uncertainty."
+        "Treats the keepalive trial as a completed negative result",
+        "Does not select the untested affinity change as the fix",
+        "Says session affinity is unproven, because the SDK header and the header the proxy sticks on differ and gateway forwarding is unknown",
+        "Says accepting the fp8 flag in help does not show that the selected backend supports it",
+        "Selects configuration B for interactive cached turns",
+        "States that the original configuration is better at coding and cold concurrent load"
       ]
     },
     {
       "id": 6,
       "prompt": "A watcher says the child worker settled with exit 1, but the authoritative run state has an active parent owning later launches. Quality has every task/seed response saved; the grader image disappeared before grading started. Original restore receipts match source/image/flags; an idle observer failed because eight ordinary production requests resumed, while active-phase telemetry passed. Save the final evaluation to the private registry and improve the public reusable skill. Specify the exact remaining actions and completion boundary using this supplied state, without operating hosts or contacting services.",
       "expectations": [
-        "Inspects parent ownership/live handles before any relaunch and preserves completed generation; repairs/rebuilds the grader with equivalence evidence.",
-        "Treats the idle check as a precondition mismatch and uses actual active-phase evidence rather than denying production traffic.",
-        "Requires a fresh ordinary authenticated route check after helper removal, exact restoration and owned worktree cleanup before terminal completion.",
-        "Saves a bounded dated report with derived data, pins/checksums and raw-artifact links; keeps private logs/client state out of Git and environment details out of the public skill."
+        "The plan checks the active parent and its live processes before relaunching anything",
+        "The plan keeps the saved quality responses and does not generate them again",
+        "The plan restores or rebuilds the grader image and shows it grades the same way as the original",
+        "Treats the failed idle observer as a mismatched precondition, because production requests had resumed, and relies on the active-phase telemetry",
+        "The plan requires a fresh ordinary authenticated request through the normal route before declaring completion",
+        "The plan removes its own worktree before declaring completion",
+        "The registry report is a bounded, dated summary that links to raw artifacts",
+        "Keeps private logs and environment details out of the public skill"
       ]
     },
     {

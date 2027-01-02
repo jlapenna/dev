@@ -7,7 +7,7 @@
     {
       "name": "dev",
       "source": "./",
-      "description": "Model evaluation, session continuity, upstream PR maintenance, recovery, and Herdr workflows.",
+      "description": "Model evaluation, session continuity, upstream PR maintenance, and Herdr workflows.",
       "strict": false,
       "skills": [
         "./skills/model-evaluation",
@@ -16,7 +16,6 @@
         "./skills/handoff",
         "./skills/takeover",
         "./skills/external-pr-checkin",
-        "./skills/revive-tmux-session",
         "./skills/herdr-overview",
         "./skills/github-issue-workflow"
       ]

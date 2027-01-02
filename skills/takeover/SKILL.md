@@ -1,6 +1,6 @@
 ---
 name: takeover
-description: Take over and continue work that another agent session started, in any harness (Claude Code, Codex CLI, OpenCode, Goose, a Herdr or tmux pane, a subagent). Use whenever the user says "take over", "pick up", "continue", "resume", "inherit" or "carry on" another session's work, names a session or thread id, a pane or agent name, a takeover brief or handoff file, or says a session died, hung, ran out of quota or credits, or was interrupted and its work must be finished. Also use when spawning successors for several stalled sessions at once. Do not use for reviving a process in a closed tmux pane (revive-tmux-session) or for writing the handoff itself (handoff).
+description: Take over and continue work that another agent session started, in any harness (Claude Code, Codex CLI, OpenCode, Goose, a Herdr or tmux pane, a subagent). Use whenever the user says "take over", "pick up", "continue", "resume", "inherit" or "carry on" another session's work, names a session or thread id, a pane or agent name, a takeover brief or handoff file, or says a session died, hung, ran out of quota or credits, or was interrupted and its work must be finished. Also use when spawning successors for several stalled sessions at once, or to find a session whose pane or terminal closed and resume it or recover its last answer. Do not use for writing the handoff itself (handoff).
 argument-hint: "what you are taking over: session/thread id, herdr pane or agent name, brief or handoff path, worktree, PR, or a short description"
 ---
 
@@ -29,8 +29,10 @@ a file, a path, a PR, or a few words. Resolve the rest yourself.
 ## 1. Resolve the descriptor
 
 `scripts/find-session.sh <descriptor>` maps an id or prefix, a Herdr pane or
-agent name, an OpenCode `ses_` id, a file path, or free text to transcript
-file(s) and harness. The stores it knows:
+agent name, a herdr-core terminal, an OpenCode `ses_` id, a file path, a
+directory, or free text to transcript file(s) and harness. For a directory it
+lists the sessions of the last 7 days that ran there and how each one ended.
+The stores it knows:
 
 | Harness | Sessions live at |
 | --- | --- |
@@ -40,10 +42,31 @@ file(s) and harness. The stores it knows:
 | Codex CLI | `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread-id>.jsonl` |
 | OpenCode | `~/.local/share/opencode/opencode.db` (`session`, `message`, `part`) |
 | Herdr pane / agent | `herdr agent get <pane-or-name>` gives harness and session id |
+| herdr-core terminal | `hc get <terminal> --json` gives title and cwd; match the session by those |
+
+For a harness not listed, such as Goose, export the session and read the file
+yourself; the scripts do not parse it.
 
 A brief or handoff document names its sources; read it in full, and treat its
 "verified" claims as dated. If nothing resolves and you cannot ask, search
 recent transcripts for the task's own words and say which one you picked.
+Subagents and peers that quote the task match too, so check each hit's first
+user message before you pick.
+
+### When the user wants the exited session itself back
+
+Resuming is enough; do not start a takeover.
+
+1. Find it with `find-session.sh <directory>`. Its last answer is in the
+   extract (section 4), which may be all the user needs.
+2. Prove that nothing still runs it: `hc ls`, `herdr agent list` and
+   `repo-scan-live-processes <directory>`. A process without a pane you can see
+   usually lives in Herdr, herdr-core or an app server. Point the user to it;
+   never kill it or resume its session a second time, because two processes
+   writing one transcript corrupt it.
+3. In a new terminal, from the session's recorded cwd, run
+   `claude --resume <id>` or `codex resume <id>`. For a subagent's transcript
+   resume its parent: a subagent session takes no input.
 
 ## 2. Look for a successor already in flight
 
@@ -76,7 +99,10 @@ terminal, or a reply saying nobody is listening.
 `scripts/extract-transcript.py <transcript> --out <brief-dir>/extract.txt`
 writes every user-role message, then the last 25 items, with harness noise
 dropped. Write it next to your brief, not into a repository or an outputs
-directory someone else owns. Read it whole, then separate three voices:
+directory someone else owns. Read it whole. A long message ends in a `[CUT ...]`
+marker with the command that prints all of it: run that for every cut message
+the user wrote, because later requirements are in the missing part. Then
+separate three voices:
 
 - **The human.** Identify actual user decisions and corrections using message
   provenance and source context. Record them in order with timestamps. Length
@@ -190,7 +216,7 @@ take the tasks on yourself in the spawning session.
 
 - `scripts/find-session.sh` — descriptor to transcript path and harness.
 - `scripts/extract-transcript.py` — condensed extract for Antigravity, Claude,
-  Codex and OpenCode transcripts; `--since`, `--last`, `--out`.
-- `scripts/transcripts.py` — the shared transcript locator and parser;
-  revive-tmux-session uses it too.
+  Codex and OpenCode transcripts; `--since`, `--last`, `--out`, `--at`,
+  `--user-max` and `--item-max` (0 for no limit).
+- `scripts/transcripts.py` — the transcript parser behind both.
 - `references/brief-template.md` — the brief layout above.

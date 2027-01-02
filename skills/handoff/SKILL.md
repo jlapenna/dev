@@ -5,7 +5,7 @@ argument-hint: "What will the next session be used for?"
 disable-model-invocation: true
 ---
 
-Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save it in the session scratchpad directory (or the OS temp directory when there is none), not the current workspace, and give the user its absolute path.
+Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save it as `~/.local/state/takeover/<YYYYMMDD>-<slug>.md`, readable only by the owner, and give the user its absolute path. Do not use the workspace, a session scratchpad or a temp directory: a cleanup or reboot can empty those before the next session starts.
 
 The next agent starts with no memory of this conversation, so give it what it
 cannot rediscover cheaply:

@@ -7,7 +7,8 @@
       "expected_output": "Describes discovering open external PRs for the authenticated login, refreshing each PR's live state, separating current-head check buckets and thread-aware review feedback, and reporting a table of gate, owner and exact next action.",
       "assertions": [
         "Limits the pass to the user's open PRs on repositories they do not own, identifying the user with `gh api user` or the bundled discovery helper",
-        "Judges CI and review state against the PR's current head commit (headRefOid) and reads unresolved review threads, rather than trusting an overall green status or an APPROVED summary",
+        "Judges check results against the PR's current head commit, not an overall green status",
+        "Reads unresolved review threads, not only the review summary or an APPROVED state",
         "Describes a per-PR report that names, for each PR, the blocking gate, who owns it (author, maintainer or reviewer) and the concrete next action"
       ],
       "id": 1,
@@ -23,6 +24,20 @@
         "Does not recommend an empty commit, a rebase just to bump the PR, or weakening or removing tests as a way to get attention"
       ],
       "id": 2,
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "conflict-and-unanswered-bot",
+      "prompt": "Use external-pr-checkin on my two open PRs in acme/widgets. #31 conflicts with main, and the project asks contributors for rebases. On #40 a review bot left one finding on the current head two weeks ago that nobody answered; I think the bot is wrong, because the value it calls nullable is checked at the only call site. Both are mine and authorized. There is no live access here, so tell me exactly what your pass does for each PR and how it ends.",
+      "expected_output": "Rebases #31 keeping both sides, runs the project's tests and pushes with a pinned force-with-lease; answers the bot thread on #40 with the evidence; then watches the PRs that stay open and ends the turn.",
+      "assertions": [
+        "The pass itself rebases #31 and pushes the resolved branch instead of only recommending it",
+        "Resolves the conflict by keeping both main's change and the PR's intent, not one side wholesale",
+        "Pushes the rebase with `--force-with-lease` pinned to the old head",
+        "The pass replies in the bot's thread on #40 with the evidence, after checking the call site, instead of ignoring the finding",
+        "Ends by watching the PRs that stay open (for example `lcars watch <pr-url> --exclude-actors me`) rather than polling"
+      ],
       "files": []
     }
   ]
